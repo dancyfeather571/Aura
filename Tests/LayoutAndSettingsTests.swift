@@ -128,6 +128,28 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testAccentAndControlStylesDefaultAndPersist() {
+        let old = Settings.decode(Data(##"{"accentHex": "#112233"}"##.utf8))
+        XCTAssertFalse(old.useSystemAccent, "existing users keep their custom accent")
+        XCTAssertEqual(old.artworkControlStyle, .standard)
+
+        let store = SettingsStore(defaults: defaults)
+        store.settings.useSystemAccent = true
+        store.settings.dockControlStyle = .filled
+        let reloaded = SettingsStore(defaults: defaults).settings
+        XCTAssertTrue(reloaded.useSystemAccent)
+        XCTAssertEqual(reloaded.dockControlStyle, .filled)
+        XCTAssertEqual(reloaded.artworkControlStyle, .standard)
+    }
+
+    func testEveryControlStyleSymbolExists() {
+        for style in ControlStyle.allCases {
+            for base in ["backward", "play", "pause", "forward"] {
+                XCTAssertNotNil(NSImage(systemSymbolName: style.symbol(base), accessibilityDescription: nil), style.symbol(base))
+            }
+        }
+    }
+
     func testHexColorRoundTrip() {
         XCTAssertEqual(NSColor(hex: "#8E7CFF")?.hexString, "#8E7CFF")
         XCTAssertNil(NSColor(hex: "zzz"))

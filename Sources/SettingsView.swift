@@ -238,9 +238,17 @@ private struct AppearanceTab: View {
                 Text("Light").tag(Theme.light)
                 Text("Dark").tag(Theme.dark)
             }
-            ColorPicker("Accent color", selection: Binding(
-                get: { store.settings.accentColor },
-                set: { store.settings.accentHex = NSColor($0).hexString }), supportsOpacity: false)
+            Picker("Accent color", selection: $store.settings.useSystemAccent) {
+                Text("Custom").tag(false)
+                Text("System").tag(true)
+            }
+            if store.settings.useSystemAccent {
+                Text("Follows the accent color in System Settings › Appearance.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ColorPicker("Custom accent color", selection: Binding(
+                    get: { store.settings.customAccentColor },
+                    set: { store.settings.accentHex = NSColor($0).hexString }), supportsOpacity: false)
+            }
             SliderRow(title: "Animation speed", value: $store.settings.animationSpeed, range: 0.5...2, step: 0.25,
                       format: { String(format: "%.2g×", $0) })
             Toggle("Artwork glow", isOn: $store.settings.artworkGlow)
@@ -253,9 +261,29 @@ private struct AppearanceTab: View {
                 Text("Monospaced").tag(FontStyle.monospaced)
             }
             Toggle("Bold titles", isOn: $store.settings.boldTitles)
+            Picker("Artwork widget buttons", selection: $store.settings.artworkControlStyle) { controlStyleOptions }
+            Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { controlStyleOptions }
             Button("Restore All Default Settings", role: .destructive) { store.reset() }
         }
         .formStyle(.grouped)
+    }
+
+    private var controlStyleOptions: some View {
+        ForEach(ControlStyle.allCases, id: \.self) { style in
+            Label(style.title, systemImage: style.symbol("play")).tag(style)
+        }
+    }
+}
+
+private extension ControlStyle {
+    var title: String {
+        switch self {
+        case .standard: return "Default"
+        case .minimal: return "Minimal"
+        case .bold: return "Bold"
+        case .rounded: return "Rounded"
+        case .filled: return "Filled"
+        }
     }
 }
 

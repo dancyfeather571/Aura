@@ -9,6 +9,7 @@ enum DockAlignment: String, Codable, CaseIterable { case trailing, leading, cent
 enum BackgroundStyle: String, Codable, CaseIterable { case glass, material, solid, clear }
 enum Theme: String, Codable, CaseIterable { case system, light, dark }
 enum FontStyle: String, Codable, CaseIterable { case standard, rounded, serif, monospaced }
+enum ControlStyle: String, Codable, CaseIterable { case standard, minimal, bold, rounded, filled }
 
 struct Shortcut: Codable, Equatable {
     var keyCode: UInt32
@@ -66,10 +67,14 @@ struct Settings: Codable, Equatable {
     // Appearance
     var theme = Theme.dark
     var accentHex = "#8E7CFF"
+    /// Follow the macOS accent color (System Settings › Appearance) instead of `accentHex`.
+    var useSystemAccent = false
     var animationSpeed = 1.0
     var artworkGlow = false
     var fontStyle = FontStyle.standard
     var boldTitles = true
+    var artworkControlStyle = ControlStyle.standard
+    var dockControlStyle = ControlStyle.standard
 
     static let artworkSizeRange = 120.0...600.0
     static let dockWidthRange = 220.0...720.0

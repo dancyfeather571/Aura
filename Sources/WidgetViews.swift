@@ -28,8 +28,58 @@ struct Typography {
 }
 
 extension Settings {
-    var accentColor: Color { Color(nsColor: NSColor(hex: accentHex) ?? .systemPurple) }
+    var customAccentColor: Color { Color(nsColor: NSColor(hex: accentHex) ?? .systemPurple) }
+    var accentColor: Color { useSystemAccent ? Color(nsColor: SystemAccent.shared.color) : customAccentColor }
     func animation(_ base: Double = 0.22) -> Animation { .easeInOut(duration: base / max(0.25, animationSpeed)) }
+}
+
+/// The macOS accent color, re-read when the user changes it so widgets observing it redraw.
+@Observable
+final class SystemAccent {
+    static let shared = SystemAccent()
+    private(set) var color = SystemAccent.resolved()
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.color = SystemAccent.resolved()
+        }
+    }
+
+    /// `controlAccentColor` is dynamic; resolve it so a change produces a new value.
+    private static func resolved() -> NSColor { NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor }
+}
+
+extension ControlStyle {
+    func symbol(_ base: String) -> String {
+        switch self {
+        case .standard, .bold: return "\(base).fill"
+        case .minimal: return base
+        case .rounded: return "\(base).circle"
+        case .filled: return "\(base).circle.fill"
+        }
+    }
+
+    var weight: Font.Weight {
+        switch self {
+        case .standard: return .semibold
+        case .minimal: return .light
+        case .bold: return .heavy
+        case .rounded, .filled: return .regular
+        }
+    }
+
+    /// Glyph size relative to the button. Circled symbols draw their own outline, so they fill the button.
+    var glyphScale: CGFloat {
+        switch self {
+        case .standard: return 0.42
+        case .minimal: return 0.4
+        case .bold: return 0.48
+        case .rounded, .filled: return 0.82
+        }
+    }
+
+    /// Circled symbols carry their own shape, so the accent tints the glyph instead of a disc behind it.
+    var isCircled: Bool { self == .rounded || self == .filled }
 }
 
 // MARK: - AppKit bridges
@@ -158,6 +208,7 @@ struct TransportControls: View {
     let size: CGFloat
     var accent: Color? = nil
     var spacing: CGFloat? = nil
+    var style = ControlStyle.standard
     /// Plain symbols for adaptive backgrounds (Dock companion) instead of dark circles over artwork.
     var plain = false
 
@@ -165,14 +216,16 @@ struct TransportControls: View {
         let commands = session.current?.commands ?? []
         let playing = session.current?.isPlaying ?? false
         HStack(spacing: spacing ?? size * 0.35) {
-            button("backward.fill", .previous, enabled: commands.contains(.previous), scale: 0.8)
-            button(playing ? "pause.fill" : "play.fill", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: 1.15, prominent: true)
-            button("forward.fill", .next, enabled: commands.contains(.next), scale: 0.8)
+            button("backward", .previous, enabled: commands.contains(.previous), scale: 0.8)
+            button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: 1.15, prominent: true)
+            button("forward", .next, enabled: commands.contains(.next), scale: 0.8)
         }
     }
 
     private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, scale: CGFloat, prominent: Bool = false) -> some View {
-        ControlButton(symbol: symbol, diameter: size * scale, accent: prominent ? accent : nil, plain: plain) { session.send(command) }
+        ControlButton(symbol: style.symbol(symbol), diameter: size * scale, accent: prominent ? accent : nil, plain: plain, style: style) {
+            session.send(command)
+        }
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.35)
             .help(command == .togglePlayPause ? (session.current?.isPlaying == true ? "Pause" : "Play") : command == .next ? "Next" : "Previous")
@@ -184,27 +237,34 @@ private struct ControlButton: View {
     let diameter: CGFloat
     let accent: Color?
     var plain = false
+    var style = ControlStyle.standard
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: diameter * 0.42, weight: .semibold))
-                .foregroundStyle(plain && accent == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
+                .font(.system(size: diameter * style.glyphScale, weight: style.weight))
+                .foregroundStyle(foreground)
                 .contentTransition(.symbolEffect(.replace))
+                // Over artwork there is no disc behind the glyph, so a soft shadow keeps it legible.
+                .shadow(color: .black.opacity(plain ? 0 : 0.4), radius: 3)
                 .frame(width: diameter, height: diameter)
                 .background {
-                    if let accent { Circle().fill(accent.opacity(hovered ? 1 : 0.85)) }
+                    if let accent, !style.isCircled { Circle().fill(accent.opacity(hovered ? 1 : 0.85)) }
                     else if plain { Circle().fill(.primary.opacity(hovered ? 0.12 : 0)) }
-                    else { Circle().fill(.black.opacity(hovered ? 0.55 : 0.35)) }
                 }
-                .contentShape(Circle())
+                .contentShape(Circle()) // Full-size click target even without a visible background.
                 .scaleEffect(hovered ? 1.08 : 1)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.12), value: hovered)
+    }
+
+    private var foreground: AnyShapeStyle {
+        if let accent, style.isCircled { return AnyShapeStyle(accent) }
+        return plain && accent == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white)
     }
 }
 
@@ -257,7 +317,8 @@ struct ArtworkWidgetView: View {
                 if showControls {
                     ZStack {
                         Color.black.opacity(0.18).allowsHitTesting(false)
-                        TransportControls(session: session, size: min(max(side * 0.16, 26), 64), accent: s.accentColor)
+                        TransportControls(session: session, size: min(max(side * 0.16, 26), 64), accent: s.accentColor,
+                                          style: s.artworkControlStyle)
                     }
                     .transition(.opacity)
                 }
@@ -365,6 +426,10 @@ struct ArtworkWidgetView: View {
 // MARK: - Dock companion
 
 struct DockWidgetView: View {
+    /// Invisible ring around the companion that still drags it when the background is None. Kept inside the
+    /// window's transparent margin so the window size, and therefore saved positions, do not change.
+    static let grabBorder: CGFloat = 6
+
     let session: MusicSessionManager
     let store: SettingsStore
     let ui: WidgetUIState
@@ -394,14 +459,13 @@ struct DockWidgetView: View {
             .allowsHitTesting(false)
             if s.dockShowControls, current != nil {
                 TransportControls(session: session, size: min(max(height * 0.56, 22), 44), accent: s.accentColor,
-                                  spacing: 2, plain: true)
+                                  spacing: 2, style: s.dockControlStyle, plain: true)
             }
         }
         .padding(.horizontal, pad + 2)
         .padding(.vertical, pad)
         .frame(width: s.dockWidth, height: height)
         .background { background(s.dockBackground, radius: radius) }
-        .background(InteractionLayer(ui: ui, actions: actions))
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if ui.hovering && !s.dock.locked {
@@ -409,7 +473,14 @@ struct DockWidgetView: View {
             }
         }
         .shadow(color: .black.opacity(s.dockBackground == .clear ? 0 : 0.3), radius: 8, y: 3)
-        .padding(margin)
+        .padding(Self.grabBorder)
+        .background {
+            // The window server passes clicks through fully transparent pixels, so the grab area needs a
+            // barely-nonzero alpha (≥ 1/255). It covers the content too, which is what makes "None" draggable.
+            RoundedRectangle(cornerRadius: radius + Self.grabBorder, style: .continuous).fill(.black.opacity(0.01))
+                .background(InteractionLayer(ui: ui, actions: actions))
+        }
+        .padding(margin - Self.grabBorder)
         .animation(s.animation(), value: ui.hovering)
         .animation(s.animation(0.35), value: session.current?.artworkKey)
     }
@@ -435,7 +506,7 @@ struct DockWidgetView: View {
         switch style {
         case .glass, .material: BackdropView(style: style, cornerRadius: radius)
         case .solid: Color(nsColor: .windowBackgroundColor).opacity(0.96)
-        case .clear: Color.black.opacity(0.001) // Keeps the area draggable.
+        case .clear: Color.clear // The grab area behind the companion keeps it draggable.
         }
     }
 }
