@@ -12,6 +12,7 @@ struct SettingsView: View {
             GeneralTab(store: store, shortcuts: shortcuts).tabItem { Label("General", systemImage: "gearshape") }
             ArtworkTab(store: store).tabItem { Label("Artwork Widget", systemImage: "photo") }
             DockTab(store: store).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
+            DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
         }
@@ -239,6 +240,83 @@ private struct DockTab: View {
         .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             preciseSize = AXIsProcessTrusted()
+        }
+    }
+}
+
+private struct DockIconTab: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show Auralis in the Dock", isOn: $store.settings.dockTileEnabled)
+                Text("Auralis then also appears in ⌘-Tab. Clicking the icon opens Settings; right-click it for playback controls.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Icon artwork") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 12) {
+                    ForEach(DockTileStyle.allCases, id: \.self) { style in
+                        StyleTile(style: style, selected: store.settings.dockTileStyle == style, artwork: previewArt) {
+                            store.settings.dockTileStyle = style
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                Toggle("Spin while playing", isOn: $store.settings.dockTileSpin)
+                    .disabled(!store.settings.dockTileStyle.isDisc)
+                Text("Spinning applies to CD and vinyl. Speed follows Appearance › Animation speed. With nothing playing the Dock shows the regular Auralis icon.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!store.settings.dockTileEnabled)
+            Section("What the Dock allows") {
+                Text("The Dock only displays a picture for each app: Auralis repaints it about 15 times a second while a disc spins and stops when playback pauses. Nothing interactive can run inside the Dock, which is why the Dock companion is a separate floating window placed next to it. The icon returns to the default when Auralis quits.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var previewArt: CGImage? { session.artwork(side: 128, scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+
+    private struct StyleTile: View {
+        let style: DockTileStyle
+        let selected: Bool
+        let artwork: CGImage?
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 4) {
+                    Group {
+                        if let image = DockTileRenderer.render(style, artwork: artwork, angle: 0.4, pixels: 128) {
+                            Image(decorative: image, scale: 2)
+                        } else {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    Text(style.title).font(.caption)
+                }
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private extension DockTileStyle {
+    var title: String {
+        switch self {
+        case .appIcon: return "App icon"
+        case .square: return "Artwork"
+        case .cd: return "CD"
+        case .vinyl: return "Vinyl"
+        case .jewelCase: return "Jewel case"
+        case .polaroid: return "Polaroid"
         }
     }
 }

@@ -101,6 +101,10 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
   beside a bottom, left, or right Dock, with fine-tune offsets; it falls back to centered above the Dock when
   there's no room beside it. Dragging it switches to manual placement; "Snap to Dock" in its context menu
   switches back.
+- **Dock icon** (off by default): "Show Auralis in the Dock" puts Auralis in the Dock and ⌘-Tab, and paints the
+  current artwork onto its icon as square artwork, a CD, a vinyl record, a jewel case, or a Polaroid. CD and vinyl can
+  spin while music plays (10 fps, speed follows Appearance › Animation speed) and stop when paused. Right-clicking the
+  icon shows the track and playback controls. Clicking it opens Settings. With nothing playing it shows the default icon.
 - Window modes per widget: Desktop (behind windows), Normal, Always on top. Optionally on all Spaces, and
   optionally over full-screen apps (`.fullScreenAuxiliary` + `.canJoinAllApplications`). Otherwise the
   widget is `.auxiliary`, which keeps it out of Stage Manager sets.
@@ -124,6 +128,7 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 | `Settings.swift` | `Settings` (Codable, one JSON blob in UserDefaults; new keys merge with defaults), `SettingsStore` |
 | `Layout.swift` | `WidgetLayoutStore` (per-display placement and restore) and `DockPositionManager` (Dock geometry) |
 | `WidgetWindows.swift` | `WidgetPanel`, `WidgetWindowController` (levels, Spaces, click-through, persistence), artwork and Dock controllers |
+| `DockTile.swift` | `DockTileRenderer` (Core Graphics icon styles; static disc layers cached) and `DockTileController` (activation policy, spin timer) |
 | `WidgetViews.swift` | SwiftUI views and AppKit bridges (drag/hover/menu layer, resize grip, glass/blur backdrop) |
 | `SettingsView.swift`, `GlobalShortcutManager.swift`, `AuralisApp.swift` | Settings UI, hotkey, app entry/coordinator/menu bar |
 
@@ -145,6 +150,9 @@ color is computed once per cover. The progress line's 1 s timeline only runs whi
 - Music's AppleScript `previous track` restarts the current track in some playback contexts (seen with
   streamed tracks); Auralis passes the command through unchanged.
 - The 20–24 pt transparent margin around each widget (where its shadow is drawn) still catches clicks.
+- The Dock icon is a picture the Dock draws, so nothing interactive can run inside it, and it returns to the default
+  icon when Auralis quits. A spinning disc costs about 3% CPU in Auralis plus 4% in the Dock process (measured on
+  Apple Silicon), only while playing. Static styles cost nothing between track changes. See `ROADMAP.md`.
 - Spotify support is written against Spotify's documented AppleScript dictionary but **was not run here**
   (Spotify isn't installed).
 

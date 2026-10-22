@@ -1,0 +1,40 @@
+# Auralis roadmap
+
+Each phase is opt-in (off by default), keeps existing settings (new keys merge with defaults), and builds on the
+shared `MusicSessionManager` (track, artwork, average color) instead of adding new playback plumbing.
+
+| Phase | Feature | Status |
+|---|---|---|
+| 1 | Dock icon artwork: artwork, CD, vinyl (both can spin), jewel case, Polaroid; Dock right-click playback menu | **Done** |
+| 2 | Rename "Artwork Widget" → "Mini Player" (UI only; settings keys stay so saved settings survive); layouts and background styles | Next |
+| 3 | Shared visualizer view (decorative bars, artwork-derived colors); added to the Dock companion and Mini Player | |
+| 4 | Menu bar: Controls mode and Player mode (each independent) | |
+| 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback | |
+| 6 | Song notifications (standard or notch-style), then lyrics | |
+| 7 | Real audio-reactive visualizer (only if enabled; investigate first) | |
+
+## Shared building blocks
+
+- `DockTileRenderer` (Core Graphics) draws the disc, case, and Polaroid styles. Phase 2 reuses it for the Mini Player's
+  CD/vinyl layouts, so both match.
+- Phase 2 extends `BackdropView` / `BackgroundStyle` with the new backgrounds, and the Mini Player and Dock companion share them.
+- Phase 3's visualizer is a single SwiftUI view that animates only while playing and visible. Every surface uses it.
+
+## Platform findings
+
+- **Dock tile.** An app can only draw a picture into its own Dock tile (`NSDockTile`). Clicks, hover, and live views
+  aren't possible there. Auralis is an `LSUIElement` agent, so the tile exists only while "Show Auralis in the Dock"
+  switches it to `.regular`, which also puts it in ⌘-Tab. Animation means sending the Dock a new image each frame.
+  Measured on this Mac at 10 fps: about 3% CPU in Auralis and 4% in the Dock process, with 0% when paused. That's why
+  the spin stops when playback pauses. With Auralis not running, the icon goes back to the default. Fixing that would
+  take an `NSDockTilePlugIn`, which can only redraw when the Dock asks.
+- **Dock companion vs. Dock.** The companion remains a floating window placed beside the Dock. There's no supported
+  API to embed views in the Dock. The supported integrations are the tile image, the badge, and the Dock menu (now used
+  for playback controls).
+- **Haptics (notch phase).** `NSHapticFeedbackManager` only reaches Force Touch trackpads, and only while a finger is on
+  the trackpad. Offer it only for hover via a built-in or Magic Trackpad, and label it that way.
+- **Audio-reactive visualizer.** On macOS 14.2+, Core Audio process taps (`AudioHardwareCreateProcessTap`) can read a
+  player's output. They need the "System Audio Recording" permission, so they belong behind an explicit toggle. The
+  decorative mode comes first.
+- **Lyrics.** Neither Apple Music nor Spotify exposes synced lyrics publicly. Music's AppleScript `lyrics` property returns only
+  embedded (usually local-file) lyrics. Third-party lyric APIs need licensing review before shipping.

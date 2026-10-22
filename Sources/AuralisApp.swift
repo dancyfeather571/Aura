@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { coordinator?.dockMenu() }
+
     func applicationWillTerminate(_ notification: Notification) {
         coordinator?.stop()
     }
@@ -40,6 +42,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var widgetsHidden = false
     private let shortcuts = GlobalShortcutManager()
     private var settingsWindow: NSWindow?
+    private var dockTile: DockTileController?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -53,6 +56,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
         widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
+        installMainMenu()
+        dockTile = DockTileController(store: settings, session: session)
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
         shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
         settings.observe { [weak self] old, new in
@@ -98,8 +103,32 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
+    /// Only visible while Auralis is in the Dock and active; without it ⌘Q and ⌘W wouldn't work there.
+    private func installMainMenu() {
+        let app = NSMenu()
+        app.addItem(ClosureMenuItem("Settings…", key: ",") { [weak self] in self?.openSettings() })
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Auralis", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit Auralis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let main = NSMenu()
+        for submenu in [app, window] {
+            let item = NSMenuItem()
+            item.submenu = submenu
+            main.addItem(item)
+        }
+        NSApp.mainMenu = main
+    }
+
+    /// Right-click menu on the Dock icon: the track and transport controls.
+    func dockMenu() -> NSMenu {
+        let menu = NSMenu()
+        addPlaybackItems(to: menu)
+        return menu
+    }
+
+    private func addPlaybackItems(to menu: NSMenu) {
         let current = session.current
         let title = current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "Nothing playing"
         let header = NSMenuItem(title: title.isEmpty ? "Unknown track" : title, action: nil, keyEquivalent: "")
@@ -112,6 +141,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
             menu.addItem(ClosureMenuItem("Next Track") { [weak self] in self?.session.send(.next) })
             menu.addItem(ClosureMenuItem("Previous Track") { [weak self] in self?.session.send(.previous) })
         }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        addPlaybackItems(to: menu)
         menu.addItem(.separator())
         let s = settings.settings
         menu.addItem(ClosureMenuItem("Show Artwork Widget", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })

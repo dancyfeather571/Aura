@@ -10,6 +10,10 @@ enum BackgroundStyle: String, Codable, CaseIterable { case glass, material, soli
 enum Theme: String, Codable, CaseIterable { case system, light, dark }
 enum FontStyle: String, Codable, CaseIterable { case standard, rounded, serif, monospaced }
 enum ControlStyle: String, Codable, CaseIterable { case standard, minimal, bold, rounded, filled }
+enum DockTileStyle: String, Codable, CaseIterable {
+    case appIcon, square, cd, vinyl, jewelCase, polaroid
+    var isDisc: Bool { self == .cd || self == .vinyl }
+}
 
 struct Shortcut: Codable, Equatable {
     var keyCode: UInt32
@@ -63,6 +67,12 @@ struct Settings: Codable, Equatable {
     var dockShowArtwork = true
     var dockShowArtist = true
     var dockShowControls = true
+
+    // Dock icon (Auralis's own Dock tile, not the floating companion)
+    /// Shows Auralis in the Dock and ⌘-Tab. Off keeps it a menu bar agent, as before.
+    var dockTileEnabled = false
+    var dockTileStyle = DockTileStyle.square
+    var dockTileSpin = true
 
     // Appearance
     var theme = Theme.dark
