@@ -1,0 +1,72 @@
+name: Auralis
+options:
+  bundleIdPrefix: com.alemartinez
+  deploymentTarget:
+    macOS: "14.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: UHDS4989DY
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "Apple Development"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Auralis:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - target: AuralisNowPlaying
+        embed: false
+        link: false
+    postCompileScripts:
+      - name: Embed Now Playing helper
+        script: |
+          mkdir -p "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          cp -f "$BUILT_PRODUCTS_DIR/libAuralisNowPlaying.dylib" "$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/"
+        inputFiles: [$(BUILT_PRODUCTS_DIR)/libAuralisNowPlaying.dylib]
+        outputFiles: [$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libAuralisNowPlaying.dylib]
+        basedOnDependencyAnalysis: true
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Auralis
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.music
+        NSAppleEventsUsageDescription: Auralis reads the current track and sends play, pause, next and previous commands to Spotify and Music.
+    entitlements:
+      path: Sources/Auralis.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alemartinez.Auralis
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+  AuralisNowPlaying:
+    type: library.dynamic
+    platform: macOS
+    sources: [Helper]
+    settings:
+      base:
+        CLANG_ENABLE_OBJC_ARC: YES
+        EXECUTABLE_PREFIX: lib
+        PRODUCT_NAME: AuralisNowPlaying
+  AuralisTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Auralis
+schemes:
+  Auralis:
+    build:
+      targets:
+        Auralis: all
+        AuralisTests: [test]
+    test:
+      targets: [AuralisTests]
