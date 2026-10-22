@@ -13,6 +13,7 @@ struct SettingsView: View {
             ArtworkTab(store: store, session: session).tabItem { Label("Mini Player", systemImage: "play.square") }
             DockTab(store: store, session: session).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
+            MenuBarTab(store: store, session: session).tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
             AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
         }
@@ -370,29 +371,36 @@ private struct VisualizerSection: View {
     let store: SettingsStore
     let session: MusicSessionManager
     let inlineSupported: Bool
+    var title = "Visualizer"
+    /// `nil` = the shared visualizer colors.
+    var colors: [Color]? = nil
+    /// The menu bar has only one place for it.
+    var placements = true
 
     var body: some View {
-        Section("Visualizer") {
+        Section(title) {
             Toggle("Show visualizer", isOn: $visualizer.enabled)
             if visualizer.enabled {
                 Picker("Style", selection: $visualizer.style) {
                     ForEach(VisualizerStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                VisualizerView(style: visualizer.style, colors: store.settings.visualizerColors(artwork: session.artworkColor),
+                VisualizerView(style: visualizer.style, colors: colors ?? store.settings.visualizerColors(artwork: session.artworkColor),
                                activity: PlaybackActivity(session.current), speed: store.settings.visualizerSpeed)
                     .frame(height: 28 * visualizer.size)
                     .frame(maxWidth: 220 * visualizer.size)
                     .frame(maxWidth: .infinity)
-                Picker("Placement", selection: $visualizer.placement) {
-                    if inlineSupported { Text("Beside the title").tag(VisualizerPlacement.inline) }
-                    Text("Along the bottom").tag(VisualizerPlacement.bottom)
-                    Text("Behind everything").tag(VisualizerPlacement.background)
+                if placements {
+                    Picker("Placement", selection: $visualizer.placement) {
+                        if inlineSupported { Text("Beside the title").tag(VisualizerPlacement.inline) }
+                        Text("Along the bottom").tag(VisualizerPlacement.bottom)
+                        Text("Behind everything").tag(VisualizerPlacement.background)
+                    }
                 }
-                if !inlineSupported && visualizer.placement == .inline {
+                if placements && !inlineSupported && visualizer.placement == .inline {
                     Text("This layout has no title line, so the visualizer runs along the bottom.").font(.caption).foregroundStyle(.secondary)
                 }
-                if visualizer.placement != .background {
+                if !placements || visualizer.placement != .background {
                     SliderRow(title: "Size", value: $visualizer.size, range: VisualizerSettings.sizeRange, step: 0.1,
                               format: { String(format: "%.1f×", $0) })
                 }
@@ -538,21 +546,22 @@ private struct AppearanceTab: View {
                 Text("Shared by the Mini Player and Dock companion. The visualizer is a decorative animation that follows play, pause and stop; it doesn't listen to the audio.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { controlStyleOptions }
-            Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { controlStyleOptions }
+            Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { ControlStyle.options }
+            Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { ControlStyle.options }
+            Picker("Menu bar buttons", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
             Button("Restore All Default Settings", role: .destructive) { store.reset() }
         }
         .formStyle(.grouped)
     }
+}
 
-    private var controlStyleOptions: some View {
+private extension ControlStyle {
+    static var options: some View {
         ForEach(ControlStyle.allCases, id: \.self) { style in
             Label(style.title, systemImage: style.symbol("play")).tag(style)
         }
     }
-}
 
-private extension ControlStyle {
     var title: String {
         switch self {
         case .standard: return "Default"
@@ -561,6 +570,70 @@ private extension ControlStyle {
         case .rounded: return "Rounded"
         case .filled: return "Filled"
         }
+    }
+}
+
+private struct MenuBarTab: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        let colors = s.menuBarColors(artwork: session.artworkColor)
+        Form {
+            Section("Controls") {
+                Toggle("Show playback controls in the menu bar", isOn: $store.settings.menuControlsEnabled)
+                Picker("Button style", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+                SliderRow(title: "Icon size", value: $store.settings.menuControlsSize, range: Settings.menuControlsSizeRange)
+                SliderRow(title: "Spacing", value: $store.settings.menuControlsSpacing, range: Settings.menuControlsSpacingRange)
+            }
+            VisualizerSection(visualizer: $store.settings.menuControlsVisualizer, store: store, session: session,
+                              inlineSupported: true, title: "Controls visualizer", colors: colors, placements: false)
+            Section("Player") {
+                Toggle("Show the current song in the menu bar", isOn: $store.settings.menuPlayerEnabled)
+                Picker("Layout", selection: $store.settings.menuPlayerLayout) {
+                    Text("Compact (one line)").tag(MenuPlayerLayout.compact)
+                    Text("Expanded (two lines)").tag(MenuPlayerLayout.expanded)
+                }
+                .pickerStyle(.segmented)
+                Toggle("Show album artwork", isOn: $store.settings.menuPlayerShowArtwork)
+                Toggle("Show artist", isOn: $store.settings.menuPlayerShowArtist)
+                SliderRow(title: "Maximum text width", value: $store.settings.menuPlayerMaxWidth, range: Settings.menuPlayerWidthRange, step: 10)
+                Picker("Truncate long titles", selection: $store.settings.menuPlayerTruncation) {
+                    Text("At the end").tag(TextTruncation.end)
+                    Text("In the middle").tag(TextTruncation.middle)
+                    Text("At the start").tag(TextTruncation.start)
+                }
+                Toggle("Clicking the song shows or hides the Mini Player", isOn: $store.settings.menuPlayerOpensMiniPlayer)
+                if !s.menuPlayerOpensMiniPlayer {
+                    Text("Clicking the song opens the Auralis menu instead.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            VisualizerSection(visualizer: $store.settings.menuPlayerVisualizer, store: store, session: session,
+                              inlineSupported: true, title: "Player visualizer", colors: colors, placements: false)
+            Section("Colors") {
+                Picker("Colors", selection: $store.settings.menuBarColor) {
+                    Text("Match album artwork").tag(VisualizerColor.artwork)
+                    Text("System accent color").tag(VisualizerColor.systemAccent)
+                    Text("Custom").tag(VisualizerColor.custom)
+                }
+                if s.menuBarColor == .custom {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(nsColor: NSColor(hex: store.settings.menuBarHex) ?? .systemPink) },
+                        set: { store.settings.menuBarHex = NSColor($0).hexString }), supportsOpacity: false)
+                }
+                Toggle("Tint the artist name", isOn: $store.settings.menuPlayerTintArtist)
+                Text("Used by the menu bar visualizers and, if on, the artist name. Song titles stay in the menu bar's own text color so they're readable on any wallpaper.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Both") {
+                Toggle("Combine into one item when both are on", isOn: $store.settings.menuBarCombined)
+                Toggle("Hide when nothing is playing", isOn: $store.settings.menuBarHideWhenIdle)
+                Text("Hold ⌘ and drag to reorder menu bar items. Right-click either item for the Auralis menu; the Auralis icon (General › Show menu bar icon) still opens it and Settings. When the menu bar runs out of room, macOS hides items, so keep the width modest on notched displays.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

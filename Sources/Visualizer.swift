@@ -62,17 +62,22 @@ extension VisualizerSettings {
 
 extension Settings {
     /// Two-stop gradient for the visualizer. Artwork colors are lifted so bars stay visible on dark covers.
-    func visualizerColors(artwork: NSColor?) -> [Color] {
+    func visualizerColors(artwork: NSColor?) -> [Color] { Self.palette(visualizerColor, hex: visualizerHex, artwork: artwork) }
+
+    /// The menu bar items have their own color choice.
+    func menuBarColors(artwork: NSColor?) -> [Color] { Self.palette(menuBarColor, hex: menuBarHex, artwork: artwork) }
+
+    static func palette(_ source: VisualizerColor, hex: String, artwork: NSColor?) -> [Color] {
         let base: NSColor
-        switch visualizerColor {
+        switch source {
         case .artwork: base = artwork ?? SystemAccent.shared.color
         case .systemAccent: base = SystemAccent.shared.color
-        case .custom: base = NSColor(hex: visualizerHex) ?? SystemAccent.shared.color
+        case .custom: base = NSColor(hex: hex) ?? SystemAccent.shared.color
         }
         let c = base.usingColorSpace(.sRGB) ?? base
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        let vivid = visualizerColor == .artwork ? NSColor(hue: h, saturation: max(s, 0.45), brightness: max(b, 0.75), alpha: 1) : c
+        let vivid = source == .artwork ? NSColor(hue: h, saturation: max(s, 0.45), brightness: max(b, 0.75), alpha: 1) : c
         let shifted = NSColor(hue: (h + 0.07).truncatingRemainder(dividingBy: 1), saturation: max(s * 0.8, 0.3),
                               brightness: min(1, max(b, 0.75) + 0.15), alpha: 1)
         return [Color(nsColor: vivid), Color(nsColor: shifted)]
@@ -379,11 +384,13 @@ struct InlineVisualizer: View {
     let session: MusicSessionManager
     /// Height at size 1×; width follows.
     let height: CGFloat
+    /// Overrides the shared visualizer colors (the menu bar has its own).
+    var colors: [Color]? = nil
 
     var body: some View {
         if settings.enabled {
             let s = store.settings
-            VisualizerView(style: settings.style, colors: s.visualizerColors(artwork: session.artworkColor),
+            VisualizerView(style: settings.style, colors: colors ?? s.visualizerColors(artwork: session.artworkColor),
                            activity: PlaybackActivity(session.current), speed: s.visualizerSpeed)
                 .frame(width: height * settings.size * 1.6, height: height * settings.size)
                 .allowsHitTesting(false)

@@ -18,6 +18,8 @@ enum VisualizerStyle: String, Codable, CaseIterable { case bars, waveform, dots,
 /// `inline` sits beside the title; `bottom` is a strip along the widget's bottom edge; `background` fills it, faintly.
 enum VisualizerPlacement: String, Codable, CaseIterable { case inline, bottom, background }
 enum VisualizerColor: String, Codable, CaseIterable { case artwork, systemAccent, custom }
+enum MenuPlayerLayout: String, Codable, CaseIterable { case compact, expanded }
+enum TextTruncation: String, Codable, CaseIterable { case end, middle, start }
 
 /// Per-widget visualizer options. Colors and speed are shared (`Settings.visualizer*`) so the widgets match.
 struct VisualizerSettings: Codable, Equatable {
@@ -99,6 +101,28 @@ struct Settings: Codable, Equatable {
     var dockTileStyle = DockTileStyle.square
     var dockTileSpin = true
 
+    // Menu bar: optional Controls and Player items beside the Auralis icon, which is unchanged.
+    var menuControlsEnabled = false
+    var menuControlsStyle = ControlStyle.standard
+    var menuControlsSize = 18.0
+    var menuControlsSpacing = 2.0
+    var menuControlsVisualizer = VisualizerSettings()
+    var menuPlayerEnabled = false
+    var menuPlayerLayout = MenuPlayerLayout.compact
+    var menuPlayerShowArtwork = true
+    var menuPlayerShowArtist = true
+    var menuPlayerVisualizer = VisualizerSettings()
+    /// The item shrinks to fit shorter titles and truncates past this.
+    var menuPlayerMaxWidth = 160.0
+    var menuPlayerTruncation = TextTruncation.end
+    var menuPlayerOpensMiniPlayer = true
+    var menuPlayerTintArtist = false
+    /// With both on, the controls sit inside the player item instead of in their own.
+    var menuBarCombined = true
+    var menuBarHideWhenIdle = true
+    var menuBarColor = VisualizerColor.artwork
+    var menuBarHex = "#FF5E7E"
+
     // Appearance
     var theme = Theme.dark
     var accentHex = "#8E7CFF"
@@ -117,6 +141,9 @@ struct Settings: Codable, Equatable {
     static let artworkSizeRange = 120.0...600.0
     static let dockWidthRange = 220.0...720.0
     static let dockHeightRange = 40.0...120.0
+    static let menuControlsSizeRange = 14.0...22.0
+    static let menuControlsSpacingRange = 0.0...12.0
+    static let menuPlayerWidthRange = 80.0...400.0
 
     /// Decodes stored settings on top of the defaults, so keys added in later versions keep their default values.
     static func decode(_ data: Data) -> Settings {

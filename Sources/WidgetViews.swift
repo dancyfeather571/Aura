@@ -218,19 +218,22 @@ struct TransportControls: View {
     var style = ControlStyle.standard
     /// Plain symbols for adaptive backgrounds (Dock companion) instead of dark circles over artwork.
     var plain = false
+    /// Equal-size buttons with larger glyphs, for the menu bar.
+    var compact = false
 
     var body: some View {
         let commands = session.current?.commands ?? []
         let playing = session.current?.isPlaying ?? false
         HStack(spacing: spacing ?? size * 0.35) {
-            button("backward", .previous, enabled: commands.contains(.previous), scale: 0.8)
-            button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: 1.15, prominent: true)
-            button("forward", .next, enabled: commands.contains(.next), scale: 0.8)
+            button("backward", .previous, enabled: commands.contains(.previous), scale: compact ? 1 : 0.8)
+            button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: compact ? 1 : 1.15, prominent: true)
+            button("forward", .next, enabled: commands.contains(.next), scale: compact ? 1 : 0.8)
         }
     }
 
     private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, scale: CGFloat, prominent: Bool = false) -> some View {
-        ControlButton(symbol: style.symbol(symbol), diameter: size * scale, accent: prominent ? accent : nil, plain: plain, style: style) {
+        ControlButton(symbol: style.symbol(symbol), diameter: size * scale, accent: prominent ? accent : nil, plain: plain, style: style,
+                      glyphBoost: compact ? 1.6 : 1) {
             session.send(command)
         }
             .disabled(!enabled)
@@ -245,13 +248,14 @@ private struct ControlButton: View {
     let accent: Color?
     var plain = false
     var style = ControlStyle.standard
+    var glyphBoost: CGFloat = 1
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: diameter * style.glyphScale, weight: style.weight))
+                .font(.system(size: diameter * min(0.9, style.glyphScale * glyphBoost), weight: style.weight))
                 .foregroundStyle(foreground)
                 .contentTransition(.symbolEffect(.replace))
                 // Over artwork there is no disc behind the glyph, so a soft shadow keeps it legible.

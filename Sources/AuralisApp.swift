@@ -43,6 +43,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private let shortcuts = GlobalShortcutManager()
     private var settingsWindow: NSWindow?
     private var dockTile: DockTileController?
+    private var menuBar: MenuBarController?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -58,6 +59,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
         installMainMenu()
         dockTile = DockTileController(store: settings, session: session)
+        menuBar = MenuBarController(store: settings, session: session, menu: { [weak self] in
+            let menu = NSMenu()
+            menu.delegate = self
+            return menu
+        }, toggleMiniPlayer: { [weak self] in self?.toggleMiniPlayer() })
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
         shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
         settings.observe { [weak self] old, new in
@@ -87,6 +93,16 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     func toggleWidgets() {
         widgetsHidden.toggle()
         widgets.forEach { $0.globallyHidden = widgetsHidden }
+    }
+
+    /// Shows the Mini Player (also un-hiding widgets hidden by the shortcut), or hides it if it is already showing.
+    func toggleMiniPlayer() {
+        if widgetsHidden || !settings.settings.artwork.enabled {
+            if widgetsHidden { toggleWidgets() }
+            settings.settings.artwork.enabled = true
+        } else {
+            settings.settings.artwork.enabled = false
+        }
     }
 
     func openSettings() {
