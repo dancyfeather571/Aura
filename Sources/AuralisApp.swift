@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @main
 enum AuralisMain {
@@ -20,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator?.start()
     }
 
+    /// Launching Auralis again (Finder, Spotlight) opens Settings: the way back if the menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        coordinator?.openSettings()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         coordinator?.stop()
     }
@@ -31,6 +38,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var widgets: [WidgetWindowController] = []
     private var widgetsHidden = false
+    private let shortcuts = GlobalShortcutManager()
+    private var settingsWindow: NSWindow?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,16 +53,24 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
         widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
+        shortcuts.action = { [weak self] in self?.toggleWidgets() }
+        shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
         settings.observe { [weak self] old, new in
             guard let self else { return }
             self.applySessionSettings(new)
+            if old.shortcut != new.shortcut || old.shortcutEnabled != new.shortcutEnabled {
+                self.shortcuts.register(new.shortcutEnabled ? new.shortcut : nil)
+            }
             if old.systemNowPlayingEnabled != new.systemNowPlayingEnabled {
                 self.session.setSystemProviderEnabled(new.systemNowPlayingEnabled)
             }
         }
     }
 
-    func stop() { session.stop() }
+    func stop() {
+        shortcuts.unregister()
+        session.stop()
+    }
 
     private func applySessionSettings(_ s: Settings) {
         session.manualSource = s.automaticSource ? nil : s.defaultSource
@@ -68,7 +85,17 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     }
 
     func openSettings() {
-        // Settings window arrives in Phase 4.
+        if settingsWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(
+                rootView: SettingsView(store: settings, session: session, shortcuts: shortcuts)))
+            window.title = "Auralis Settings"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -95,7 +122,9 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
                 self?.settings.settings.dock.clickThrough = false
             })
         }
-        menu.addItem(ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() })
+        let toggle = ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() }
+        if s.shortcutEnabled { toggle.toolTip = s.shortcut.display }
+        menu.addItem(toggle)
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Refresh Music Detection") { [weak self] in self?.session.refreshAll() })
         menu.addItem(ClosureMenuItem("Settings…", key: ",") { [weak self] in self?.openSettings() })

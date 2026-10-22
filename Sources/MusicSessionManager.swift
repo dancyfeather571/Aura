@@ -74,7 +74,10 @@ final class MusicSessionManager {
         providers.values.forEach { $0.stop() }
     }
 
+    func provider(_ kind: ProviderKind) -> MusicProvider? { providers[kind] }
+
     func refreshAll() {
+        (providers[.system] as? SystemNowPlayingProvider)?.restartIfFailed()
         providers.values.forEach { $0.refresh() }
         reselect() // Also expires stale sessions.
     }

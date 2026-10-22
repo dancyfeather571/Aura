@@ -1,0 +1,351 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    let shortcuts: GlobalShortcutManager
+
+    var body: some View {
+        TabView {
+            GeneralTab(store: store, shortcuts: shortcuts).tabItem { Label("General", systemImage: "gearshape") }
+            ArtworkTab(store: store).tabItem { Label("Artwork Widget", systemImage: "photo") }
+            DockTab(store: store).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
+            AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
+            DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
+        }
+        .frame(width: 560, height: 560)
+    }
+}
+
+// MARK: - Shared controls
+
+private struct SliderRow: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double = 1
+    var format: (Double) -> String = { "\(Int($0))" }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: $value, in: range, step: step)
+                Text(format(value)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+            }
+        }
+    }
+}
+
+private struct WindowBehaviorSection: View {
+    @Binding var window: WidgetWindowSettings
+
+    var body: some View {
+        Section("Window") {
+            Picker("Layer", selection: $window.layer) {
+                Text("Desktop (behind windows)").tag(WindowLayer.desktop)
+                Text("Normal").tag(WindowLayer.normal)
+                Text("Always on top").tag(WindowLayer.floating)
+            }
+            Toggle("Show on all Spaces", isOn: $window.allSpaces)
+            Toggle("Show over full-screen apps", isOn: $window.overFullscreen)
+                .help("Joins other apps' full-screen Spaces. macOS may still hide it in some exclusive full-screen modes.")
+            SliderRow(title: "Opacity", value: $window.opacity, range: 0.2...1, step: 0.05, format: { "\(Int($0 * 100))%" })
+            Toggle("Lock position", isOn: $window.locked)
+            Toggle("Click-through", isOn: $window.clickThrough)
+            if window.clickThrough {
+                Text("Clicks pass through the widget. Turn this off here or with “Disable Click-Through” in the menu bar.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private extension ProviderKind {
+    static var selectable: [ProviderKind] { [.spotify, .appleMusic, .system] }
+}
+
+// MARK: - Tabs
+
+private struct GeneralTab: View {
+    @Bindable var store: SettingsStore
+    let shortcuts: GlobalShortcutManager
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
+
+    var body: some View {
+        Form {
+            Section("Startup") {
+                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
+                if SMAppService.mainApp.status == .requiresApproval {
+                    Text("Approve Auralis in System Settings › General › Login Items.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
+                Toggle("Show menu bar icon", isOn: $store.settings.showMenuBarIcon)
+                if !store.settings.showMenuBarIcon {
+                    Text("To get back here, open Auralis again from Finder or Spotlight, or use the global shortcut.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("Music source") {
+                Toggle("Detect the active source automatically", isOn: $store.settings.automaticSource)
+                Picker(store.settings.automaticSource ? "Preferred source (manual mode)" : "Source", selection: $store.settings.defaultSource) {
+                    ForEach(ProviderKind.selectable) { Text($0.displayName).tag($0) }
+                }
+                .disabled(store.settings.automaticSource)
+                Text("Automatic: keeps the current source while it plays, otherwise switches to whatever is playing (Spotify › Music › browsers).")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Browser & system Now Playing (YouTube, YouTube Music…)", isOn: $store.settings.systemNowPlayingEnabled)
+                Toggle("Demo mode (generated track, for testing the UI)", isOn: $store.settings.demoMode)
+            }
+            Section("Global shortcut: show/hide widgets") {
+                Toggle("Enabled", isOn: $store.settings.shortcutEnabled)
+                LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $store.settings.shortcut) }
+                    .disabled(!store.settings.shortcutEnabled)
+                if let error = shortcuts.error { Text(error).font(.caption).foregroundStyle(.red) }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch {
+            loginError = error.localizedDescription
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+private struct ShortcutRecorder: View {
+    @Binding var shortcut: Shortcut
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(recording ? "Type shortcut… (Esc to cancel)" : shortcut.display) {
+            recording ? stop() : start()
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 { stop(); return nil } // Esc
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            guard !flags.intersection([.command, .option, .control]).isEmpty else { NSSound.beep(); return nil }
+            shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: GlobalShortcutManager.carbonModifiers(flags),
+                                display: GlobalShortcutManager.display(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, flags: flags))
+            stop()
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+    }
+}
+
+private struct ArtworkTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show artwork widget", isOn: $store.settings.artwork.enabled)
+                SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
+                SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
+            }
+            Section("Content") {
+                Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
+                Picker("Title and artist", selection: $store.settings.textPlacement) {
+                    Text("Over the artwork").tag(TextPlacement.overlay)
+                    Text("Below the artwork").tag(TextPlacement.below)
+                    Text("Hidden").tag(TextPlacement.hidden)
+                }
+                Picker("Playback controls", selection: $store.settings.controlsMode) {
+                    Text("Show on hover").tag(ControlsMode.hover)
+                    Text("Always").tag(ControlsMode.always)
+                    Text("Never").tag(ControlsMode.never)
+                }
+            }
+            WindowBehaviorSection(window: $store.settings.artwork)
+            Section {
+                Button("Reset Position and Size") {
+                    store.settings.artwork.placement = nil
+                    store.settings.artworkSize = Settings().artworkSize
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct DockTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Show Dock companion", isOn: $store.settings.dock.enabled)
+                Toggle("Place next to the Dock automatically", isOn: $store.settings.dockAutoPlace)
+                Picker("Alignment", selection: $store.settings.dockAlignment) {
+                    Text("After the Dock (right / below)").tag(DockAlignment.trailing)
+                    Text("Before the Dock (left / above)").tag(DockAlignment.leading)
+                    Text("Centered above / beside").tag(DockAlignment.center)
+                }
+                .disabled(!store.settings.dockAutoPlace)
+                SliderRow(title: "Fine-tune X", value: $store.settings.dockOffsetX, range: -200...200)
+                    .disabled(!store.settings.dockAutoPlace)
+                SliderRow(title: "Fine-tune Y", value: $store.settings.dockOffsetY, range: -100...100)
+                    .disabled(!store.settings.dockAutoPlace)
+                Text("If there is no room beside the Dock, the companion sits centered just above it so Dock icons stay visible. Dragging it switches to manual positioning.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Size and style") {
+                SliderRow(title: "Width", value: $store.settings.dockWidth, range: Settings.dockWidthRange, step: 10)
+                SliderRow(title: "Height", value: $store.settings.dockHeight, range: Settings.dockHeightRange, step: 2)
+                SliderRow(title: "Corner radius", value: $store.settings.dock.cornerRadius, range: 0...40)
+                Picker("Background", selection: $store.settings.dockBackground) {
+                    Text("Glass").tag(BackgroundStyle.glass)
+                    Text("Blur").tag(BackgroundStyle.material)
+                    Text("Solid").tag(BackgroundStyle.solid)
+                    Text("None").tag(BackgroundStyle.clear)
+                }
+                Toggle("Show artwork", isOn: $store.settings.dockShowArtwork)
+                Toggle("Show artist", isOn: $store.settings.dockShowArtist)
+                Toggle("Show playback controls", isOn: $store.settings.dockShowControls)
+            }
+            WindowBehaviorSection(window: $store.settings.dock)
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AppearanceTab: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        Form {
+            Picker("Theme", selection: $store.settings.theme) {
+                Text("Automatic").tag(Theme.system)
+                Text("Light").tag(Theme.light)
+                Text("Dark").tag(Theme.dark)
+            }
+            ColorPicker("Accent color", selection: Binding(
+                get: { store.settings.accentColor },
+                set: { store.settings.accentHex = NSColor($0).hexString }), supportsOpacity: false)
+            SliderRow(title: "Animation speed", value: $store.settings.animationSpeed, range: 0.5...2, step: 0.25,
+                      format: { String(format: "%.2g×", $0) })
+            Toggle("Artwork glow", isOn: $store.settings.artworkGlow)
+            Text("Tints the artwork shadow with the cover's average color (computed once per track).")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("Font", selection: $store.settings.fontStyle) {
+                Text("System").tag(FontStyle.standard)
+                Text("Rounded").tag(FontStyle.rounded)
+                Text("Serif").tag(FontStyle.serif)
+                Text("Monospaced").tag(FontStyle.monospaced)
+            }
+            Toggle("Bold titles", isOn: $store.settings.boldTitles)
+            Button("Restore All Default Settings", role: .destructive) { store.reset() }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct DiagnosticsTab: View {
+    let session: MusicSessionManager
+    let store: SettingsStore
+    @State private var automation: [ProviderKind: String] = [:]
+
+    var body: some View {
+        Form {
+            Section("Current session") {
+                LabeledContent("Selected source", value: session.current.map { "\($0.appName) (\($0.provider.displayName))" } ?? "None")
+                LabeledContent("Track", value: session.current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "—")
+                LabeledContent("Last successful update", value: session.current.map { $0.updatedAt.formatted(date: .omitted, time: .standard) } ?? "—")
+                LabeledContent("Mode", value: store.settings.demoMode ? "Demo" : store.settings.automaticSource ? "Automatic" : "Manual: \(store.settings.defaultSource.displayName)")
+            }
+            ForEach([ProviderKind.spotify, .appleMusic], id: \.self) { kind in
+                Section(kind.displayName) {
+                    statusRows(kind)
+                    LabeledContent("Automation permission", value: automation[kind] ?? "Not checked")
+                    HStack {
+                        Button("Request Access") { checkAutomation(kind, ask: true) }
+                        Button("Open Automation Settings") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+                        }
+                    }
+                }
+            }
+            Section("Browsers & system Now Playing") {
+                statusRows(.system)
+                Text("Chrome, Safari and other apps publish Media Session metadata (YouTube, YouTube Music, …) to macOS Now Playing. Auralis reads it through a helper hosted by /usr/bin/perl because macOS restricts the private MediaRemote framework. This is unsupported by Apple and may stop working after a macOS update; Spotify and Music keep working through AppleScript.")
+                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Browser extension bridge", value: "Not implemented (not needed while system Now Playing works)")
+            }
+            Section {
+                HStack {
+                    Button("Refresh Music Detection") { session.refreshAll(); recheckAll() }
+                    Button("Copy Diagnostics Report") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(Diagnostics.report(session), forType: .string)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: recheckAll)
+    }
+
+    @ViewBuilder
+    private func statusRows(_ kind: ProviderKind) -> some View {
+        let status = session.statuses[kind]
+        LabeledContent("Status", value: status.map { Self.describe($0.state) } ?? "Not started")
+        if let detail = status?.detail, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+        if let date = status?.lastUpdate { LabeledContent("Last update", value: date.formatted(date: .omitted, time: .standard)) }
+    }
+
+    private static func describe(_ state: ProviderStatus.State) -> String {
+        switch state {
+        case .inactive: return "Off"
+        case .notInstalled: return "Not installed"
+        case .notRunning: return "App not running"
+        case .waitingForPermission: return "Waiting…"
+        case .permissionDenied: return "Permission denied"
+        case .running: return "Connected"
+        case .failed: return "Error"
+        }
+    }
+
+    private func recheckAll() {
+        checkAutomation(.spotify, ask: false)
+        checkAutomation(.appleMusic, ask: false)
+    }
+
+    private func checkAutomation(_ kind: ProviderKind, ask: Bool) {
+        guard let provider = session.provider(kind) as? ScriptableAppProvider else { return }
+        guard provider.isInstalled else { automation[kind] = "App not installed"; return }
+        guard provider.isRunning else { automation[kind] = "Open \(provider.app.name) to check"; return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = provider.automationPermission(askUser: ask)
+            let text: String
+            switch result {
+            case .granted: text = "Allowed"
+            case .denied: text = "Denied — enable Auralis under Automation in System Settings"
+            case .needsConsent: text = "Not yet requested"
+            case .unknown: text = "Unknown"
+            }
+            DispatchQueue.main.async {
+                automation[kind] = text
+                if ask { session.refreshAll() }
+            }
+        }
+    }
+}

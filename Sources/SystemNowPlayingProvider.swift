@@ -33,7 +33,10 @@ final class SystemNowPlayingProvider: MusicProvider {
         Bundle.main.privateFrameworksURL?.appendingPathComponent("libAuralisNowPlaying.dylib")
     }
 
+    private var enabled = false
+
     func start() {
+        enabled = true
         guard !running else { return }
         running = true
         recentExits.removeAll()
@@ -41,6 +44,7 @@ final class SystemNowPlayingProvider: MusicProvider {
     }
 
     func stop() {
+        enabled = false
         running = false
         process?.terminate()
         process = nil
@@ -128,7 +132,7 @@ final class SystemNowPlayingProvider: MusicProvider {
 
     /// Retries after repeated failures (used by "Refresh Music Detection").
     func restartIfFailed() {
-        if !running { start() }
+        if !running && enabled { start() }
     }
 
     private func handle(_ message: [String: Any]) {
