@@ -85,6 +85,28 @@ final class LayoutTests: XCTestCase {
     }
 }
 
+extension LayoutTests {
+    func testDockScreenFollowsTheDockWindow() {
+        XCTAssertEqual(DockPositionManager.dockScreen(windows: [external.frame], screens: [main, external])?.id, 3)
+        XCTAssertEqual(DockPositionManager.dockScreen(windows: [main.frame], screens: [main, external])?.id, 1)
+        // The Dock's window carries no inset on a secondary display, so this is the only reliable signal.
+        let dock = DockPositionManager.currentDock(screens: [main, external], dockWindows: [external.frame], bar: nil)
+        XCTAssertEqual(dock?.screen.id, 3)
+    }
+
+    func testDockScreenUnknownMidMoveOrWithoutWindow() {
+        XCTAssertNil(DockPositionManager.dockScreen(windows: [main.frame, external.frame], screens: [main, external]))
+        XCTAssertNil(DockPositionManager.dockScreen(windows: [], screens: [main, external]))
+        XCTAssertNil(DockPositionManager.dockScreen(windows: [CGRect(x: 10, y: 10, width: 200, height: 80)], screens: [main]))
+        XCTAssertNil(DockPositionManager.currentDock(screens: [main, external], dockWindows: [], bar: nil))
+    }
+
+    func testMeasuredBarLengthWinsOverEstimate() {
+        let dock = DockPositionManager.currentDock(screens: [main], dockWindows: [main.frame], bar: CGRect(x: 298, y: 10, width: 874, height: 70))
+        XCTAssertEqual(dock?.length, 874)
+    }
+}
+
 final class SettingsTests: XCTestCase {
     private var defaults: UserDefaults!
     private let suite = "AuralisTests.\(UUID().uuidString)"

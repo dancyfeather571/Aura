@@ -189,6 +189,7 @@ private struct ArtworkTab: View {
 
 private struct DockTab: View {
     @Bindable var store: SettingsStore
+    @State private var preciseSize = AXIsProcessTrusted()
 
     var body: some View {
         Form {
@@ -205,7 +206,18 @@ private struct DockTab: View {
                     .disabled(!store.settings.dockAutoPlace)
                 SliderRow(title: "Fine-tune Y", value: $store.settings.dockOffsetY, range: -100...100)
                     .disabled(!store.settings.dockAutoPlace)
-                Text("If there is no room beside the Dock, the companion sits centered just above it so Dock icons stay visible. Dragging it switches to manual positioning.")
+                Text("Follows the Dock when it moves to another display. If there is no room beside the Dock, the companion sits centered just above it so Dock icons stay visible. Dragging it switches to manual positioning.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Precise Dock size (optional)") {
+                LabeledContent("Accessibility access", value: preciseSize ? "Allowed: measuring the Dock" : "Not allowed: estimating the Dock")
+                if !preciseSize {
+                    Button("Allow Accessibility Access…") {
+                        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                        preciseSize = AXIsProcessTrustedWithOptions(options)
+                    }
+                }
+                Text("Following the Dock between displays works without this. With access, Auralis reads only the size of the Dock's icon bar so the companion sits exactly beside it; it never controls the Dock or other apps. Change it in System Settings › Privacy & Security › Accessibility.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Size and style") {
@@ -225,6 +237,9 @@ private struct DockTab: View {
             WindowBehaviorSection(window: $store.settings.dock)
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            preciseSize = AXIsProcessTrusted()
+        }
     }
 }
 

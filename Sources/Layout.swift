@@ -72,27 +72,80 @@ struct DockInfo: Equatable {
     var autohide: Bool
 }
 
-/// Places the Dock companion next to the real Dock. The Dock process is never modified; its geometry is
-/// read from its preferences and from the gap between each screen's frame and visible frame.
+/// Places the Dock companion next to the real Dock. The Dock process is never modified: its geometry is read
+/// from the Dock's own window, its preferences and, only if the user allowed Accessibility, the icon bar's frame.
 enum DockPositionManager {
-    static func currentDock(screens: [ScreenGeometry] = ScreenGeometry.current) -> DockInfo? {
-        guard !screens.isEmpty else { return nil }
+    /// Returns `nil` when the Dock's display can't be determined (e.g. mid-move); callers keep the last known Dock.
+    static func currentDock(screens: [ScreenGeometry] = ScreenGeometry.current,
+                            dockWindows: [CGRect] = dockWindowFrames(), bar: CGRect? = accessibilityBarFrame()) -> DockInfo? {
+        guard let screen = dockScreen(windows: dockWindows, screens: screens) else { return nil }
         let edge = DockEdge(rawValue: dockPref("orientation") as? String ?? "bottom") ?? .bottom
         let autohide = dockPref("autohide") as? Bool ?? false
         let tile = CGFloat((dockPref("tilesize") as? NSNumber)?.doubleValue ?? 48)
-        func inset(_ s: ScreenGeometry) -> CGFloat {
-            switch edge {
-            case .bottom: return s.visibleFrame.minY - s.frame.minY
-            case .left: return s.visibleFrame.minX - s.frame.minX
-            case .right: return s.frame.maxX - s.visibleFrame.maxX
-            }
+        let inset: CGFloat
+        switch edge {
+        case .bottom: inset = screen.visibleFrame.minY - screen.frame.minY
+        case .left: inset = screen.visibleFrame.minX - screen.frame.minX
+        case .right: inset = screen.frame.maxX - screen.visibleFrame.maxX
         }
-        // The screen showing the Dock is the one whose visible frame is inset on the Dock's edge.
-        let screen = screens.max { inset($0) < inset($1) }.flatMap { inset($0) > 0 ? $0 : nil } ?? screens[0]
-        let thickness = autohide || inset(screen) <= 0 ? tile + 18 : inset(screen)
+        // macOS doesn't inset a secondary display's visible frame for the Dock, so estimate the band there.
+        // ponytail: tile + 26 matches the measured 76pt band at tile size 50; Fine-tune Y covers other sizes.
+        let thickness = autohide || inset <= 0 ? tile + 26 : inset
         let span = edge == .bottom ? screen.frame.width : screen.frame.height
+        let measured = bar.map { edge == .bottom ? $0.width : $0.height }
         return DockInfo(edge: edge, screen: screen, thickness: thickness,
-                        length: min(span, estimatedLength(tileSize: tile)), autohide: autohide)
+                        length: min(span, measured ?? estimatedLength(tileSize: tile)), autohide: autohide)
+    }
+
+    /// The Dock keeps one Dock-level window spanning the display it is on (still present, off-screen, when
+    /// auto-hidden). Visible frames can't tell: they aren't inset on secondary displays, and NSScreen isn't
+    /// refreshed when the Dock changes displays. Two different screens (mid-move) or none means unknown.
+    static func dockScreen(windows: [CGRect], screens: [ScreenGeometry]) -> ScreenGeometry? {
+        let matches = Set(windows.compactMap { window in
+            screens.first { $0.frame.insetBy(dx: -2, dy: -2).contains(window) && window.width >= $0.frame.width * 0.9 }?.id
+        })
+        guard matches.count == 1 else { return nil }
+        return screens.first { $0.id == matches.first }
+    }
+
+    /// Frames (Cocoa coordinates) of the Dock's Dock-level windows. Window bounds need no permission.
+    static func dockWindowFrames() -> [CGRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
+        return list.compactMap { info in
+            guard info[kCGWindowOwnerName as String] as? String == "Dock", info[kCGWindowLayer as String] as? Int == dockLevel,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
+            return cocoaRect(fromGlobal: bounds)
+        }
+    }
+
+    /// The Dock's icon bar, read through Accessibility. Only used when the user granted it; `nil` otherwise.
+    static func accessibilityBarFrame() -> CGRect? {
+        guard AXIsProcessTrusted(),
+              let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXChildrenAttribute as CFString, &children) == .success else { return nil }
+        for child in children as? [AXUIElement] ?? [] {
+            var role: CFTypeRef?, position: CFTypeRef?, size: CFTypeRef?
+            AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &role)
+            guard role as? String == kAXListRole,
+                  AXUIElementCopyAttributeValue(child, kAXPositionAttribute as CFString, &position) == .success,
+                  AXUIElementCopyAttributeValue(child, kAXSizeAttribute as CFString, &size) == .success else { continue }
+            var origin = CGPoint.zero, extent = CGSize.zero
+            AXValueGetValue(position as! AXValue, .cgPoint, &origin)
+            AXValueGetValue(size as! AXValue, .cgSize, &extent)
+            return cocoaRect(fromGlobal: CGRect(origin: origin, size: extent))
+        }
+        return nil
+    }
+
+    /// Converts top-left-origin global coordinates (Core Graphics, Accessibility) to Cocoa screen coordinates.
+    static func cocoaRect(fromGlobal rect: CGRect) -> CGRect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
     /// Content rect for a widget of `size` beside the Dock. `trailing` = right of / below the Dock,
@@ -128,8 +181,8 @@ enum DockPositionManager {
         return WidgetLayoutStore.clamp(rect, into: f)
     }
 
-    // ponytail: Dock length is estimated from item counts × tile size (magnification and spacers ignored).
-    // The dockOffsetX/Y settings are the calibration knob; an AX-based measurement would need Accessibility access.
+    // ponytail: without Accessibility, Dock length is estimated from item counts × tile size (magnification and
+    // spacers ignored). The dockOffsetX/Y settings are the calibration knob.
     static func estimatedLength(tileSize: CGFloat) -> CGFloat {
         let persistent = (dockPref("persistent-apps") as? [[String: Any]]) ?? []
         let persistentIDs = Set(persistent.compactMap { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) })

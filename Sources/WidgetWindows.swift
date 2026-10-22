@@ -285,9 +285,13 @@ final class ArtworkWidgetController: WidgetWindowController {
 
 final class DockWidgetController: WidgetWindowController {
     private var observers: [NSObjectProtocol] = []
+    private var edgeMonitor: Any?
+    private var edgeCheck: DispatchWorkItem?
     /// Reading Dock geometry costs a LaunchServices round trip per running app, so it is cached and only
-    /// re-read when displays, the Dock, or running apps change, not on every settings change.
+    /// re-read when displays, the Dock, or running apps change, not on every settings change. If the Dock
+    /// can't be located, the last known Dock is kept rather than guessing.
     private var cachedDock: DockInfo?
+    private var dockStale = true
 
     init(store: SettingsStore, session: MusicSessionManager) {
         super.init(name: "Dock Companion", store: store, session: session, settingsPath: \.dock, margin: 14)
@@ -299,16 +303,65 @@ final class DockWidgetController: WidgetWindowController {
                 self?.scheduleScreenRefresh()
             })
         }
+        // Re-measure after returning from System Settings, where Accessibility may have been granted.
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                                queue: .main) { [weak self] _ in self?.scheduleScreenRefresh() })
+        // macOS posts nothing when the Dock moves to another display; it moves when the cursor pushes against
+        // that display's Dock edge. Watching for that (a comparison per mouse move, no permission needed)
+        // avoids polling.
+        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            self?.cursorMoved()
+        }
         apply()
     }
 
-    deinit { observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) } }
+    deinit {
+        observers.forEach {
+            NSWorkspace.shared.notificationCenter.removeObserver($0)
+            NotificationCenter.default.removeObserver($0)
+        }
+        if let edgeMonitor { NSEvent.removeMonitor(edgeMonitor) }
+    }
+
+    private func cursorMoved() {
+        guard store.settings.dockAutoPlace, store.settings.dock.enabled else { return }
+        let p = NSEvent.mouseLocation
+        let edge = cachedDock?.edge ?? .bottom
+        let atEdge = NSScreen.screens.contains { screen in
+            let f = screen.frame
+            guard f.insetBy(dx: -1, dy: -1).contains(p) else { return false }
+            switch edge {
+            case .bottom: return p.y <= f.minY + 2
+            case .left: return p.x <= f.minX + 2
+            case .right: return p.x >= f.maxX - 3
+            }
+        }
+        guard atEdge else { return }
+        // The Dock moves after a short dwell plus an animation; check once the cursor has settled.
+        edgeCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.checkDockScreen(retries: 2) }
+        edgeCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    /// Cheap check (one window list read) that only triggers a full refresh if the Dock changed displays.
+    private func checkDockScreen(retries: Int) {
+        let screens = ScreenGeometry.current
+        guard let screen = DockPositionManager.dockScreen(windows: DockPositionManager.dockWindowFrames(), screens: screens) else {
+            if retries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.checkDockScreen(retries: retries - 1) } }
+            return
+        }
+        if screen != cachedDock?.screen { scheduleScreenRefresh() }
+    }
 
     override func contentSize(_ settings: Settings) -> CGSize { CGSize(width: settings.dockWidth, height: settings.dockHeight) }
 
     override func automaticFrame(windowSize: CGSize, settings: Settings) -> CGRect? {
         guard settings.dockAutoPlace else { return nil }
-        if cachedDock == nil { cachedDock = DockPositionManager.currentDock() }
+        if dockStale {
+            dockStale = false
+            if let dock = DockPositionManager.currentDock() { cachedDock = dock }
+        }
         guard let dock = cachedDock else { return nil }
         let content = CGSize(width: windowSize.width - margin * 2, height: windowSize.height - margin * 2)
         return DockPositionManager.frame(for: content, dock: dock, alignment: settings.dockAlignment,
@@ -316,7 +369,7 @@ final class DockWidgetController: WidgetWindowController {
             .insetBy(dx: -margin, dy: -margin)
     }
 
-    override func geometryDidChange() { cachedDock = nil }
+    override func geometryDidChange() { dockStale = true }
 
     override func userDidMove(_ settings: inout Settings) { settings.dockAutoPlace = false }
 

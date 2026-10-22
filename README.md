@@ -75,6 +75,10 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
   `com.apple.security.automation.apple-events` entitlement are included; the app is not sandboxed, because
   the sandbox would block the Now Playing helper.)
 - **No Accessibility or Screen Recording access needed.** The global shortcut uses Carbon `RegisterEventHotKey`.
+  Accessibility is optional: if allowed (Dock Companion tab), Auralis reads the Dock icon bar's size, nothing else.
+- **The Dock companion follows the Dock between displays.** The Dock's display is read from the Dock's own window
+  (no permission). macOS posts no notification when the Dock changes displays, so Auralis re-checks when the
+  cursor pushes against a screen's Dock edge (how the Dock moves), plus on display and app launch/quit changes. No polling timer.
 - **Launch at login** uses `SMAppService`. If macOS asks for approval: System Settings › General › Login Items.
 
 ## Features
@@ -128,8 +132,9 @@ color is computed once per cover. The progress line's 1 s timeline only runs whi
 ## Known limitations
 
 - System Now Playing depends on an unsupported mechanism (see above).
-- The Dock's length is **estimated** from Dock preferences and running apps, since its exact frame needs
-  Accessibility access. Use the Fine-tune X/Y sliders if the companion is a little off. Magnification is ignored.
+- Without Accessibility access, the Dock's length is **estimated** from Dock preferences and running apps, and on
+  secondary displays (or with auto-hide) its height is estimated from the tile size. Use the Fine-tune X/Y
+  sliders if the companion is a little off. Magnification is ignored.
 - With "Show over full-screen apps", the widget joins other apps' full-screen Spaces where macOS allows it;
   macOS doesn't allow overlays in every exclusive full-screen mode (for example some games).
 - Music's AppleScript `previous track` restarts the current track in some playback contexts (seen with
