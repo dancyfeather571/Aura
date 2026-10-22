@@ -46,11 +46,15 @@ struct NotchGeometry: Equatable {
     }
 }
 
-enum NotchPhase { case rest, compact, expanded }
+/// `peek` is a song notification: a short drop below the notch that goes back by itself.
+enum NotchPhase { case rest, compact, peek, expanded }
 
 /// Sizes and corner shapes per phase, shared by the view (drawing) and the window controller (window frame).
 enum NotchLayout {
     static let expandedContentHeight: CGFloat = 128
+    /// The current lyric line adds a row under the artist.
+    static let lyricRowHeight: CGFloat = 16
+    static let peekContentHeight: CGFloat = 54
     /// Transparent room around the expanded shape for its shadow.
     static let shadowMargin: CGFloat = 24
 
@@ -65,6 +69,7 @@ enum NotchLayout {
         switch phase {
         case .rest: return 0
         case .compact: return 6
+        case .peek: return 10
         case .expanded: return 12
         }
     }
@@ -73,6 +78,7 @@ enum NotchLayout {
         switch phase {
         case .rest: return g.hasNotch ? 8 : 0
         case .compact: return min(12, compactHeight(g, s) * 0.42)
+        case .peek: return 22
         case .expanded: return 28
         }
     }
@@ -88,9 +94,13 @@ enum NotchLayout {
         case .compact:
             let width = g.notchWidth + 2 * wing(g, s, hasTrack: hasTrack) + 2 * shoulder(.compact)
             return CGSize(width: even(width), height: compactHeight(g, s))
+        case .peek:
+            let compact = size(.compact, g, s, hasTrack: hasTrack).width
+            return CGSize(width: even(max(360, compact)), height: g.barHeight + peekContentHeight)
         case .expanded:
             let compact = size(.compact, g, s, hasTrack: hasTrack).width
-            return CGSize(width: even(max(s.notchExpandedWidth, compact)), height: g.barHeight + expandedContentHeight)
+            return CGSize(width: even(max(s.notchExpandedWidth, compact)),
+                          height: g.barHeight + expandedContentHeight + (s.lyricsInNotch ? lyricRowHeight : 0))
         }
     }
 }
@@ -154,7 +164,7 @@ struct NotchView: View {
         ZStack(alignment: .top) {
             // Off a notch, the resting strip is all but transparent: it only has to catch the pointer.
             shape.fill(Color.black.opacity(phase == .rest && !g.hasNotch ? 0.01 : 1))
-            if phase == .expanded, s.notchArtworkGlow, let color = session.artworkColor {
+            if phase == .expanded && s.notchArtworkGlow || phase == .peek && s.notifyArtworkColors, let color = session.artworkColor {
                 RadialGradient(colors: [Color(nsColor: color).opacity(0.4), .clear], center: .topLeading,
                                startRadius: 0, endRadius: size.width * 0.75)
                     .transition(.opacity)
@@ -162,6 +172,7 @@ struct NotchView: View {
             switch phase {
             case .rest: EmptyView()
             case .compact: compact(s, g).transition(.opacity)
+            case .peek: peek(s, g).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
             case .expanded: expanded(s, g, size).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
             }
         }
@@ -235,6 +246,11 @@ struct NotchView: View {
                         .font(.system(size: 15, weight: type.titleWeight, design: type.design)).lineLimit(1)
                     Text(current.map { $0.artist ?? $0.appName } ?? "Play music in Spotify, Music or a browser")
                         .font(.system(size: 12, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                    if s.lyricsInNotch {
+                        CurrentLyricLine(session: session, font: .system(size: 12, weight: .medium, design: type.design))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(height: NotchLayout.lyricRowHeight - 2, alignment: .leading)
+                    }
                     if let current { ProgressBar(snapshot: current, accent: s.accentColor).frame(height: 14).padding(.top, 2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,6 +265,29 @@ struct NotchView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 22 + NotchLayout.shoulder(.expanded))
         .padding(.bottom, 14)
+    }
+
+    // MARK: Peek: a song notification
+
+    private func peek(_ s: Settings, _ g: NotchGeometry) -> some View {
+        let current = session.current
+        let type = Typography(s, side: 0)
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: g.barHeight - 2)
+            HStack(spacing: 10) {
+                artwork(side: 38, radius: 8)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(current.map { $0.title ?? "Unknown title" } ?? "").font(.system(size: 13, weight: type.titleWeight, design: type.design)).lineLimit(1)
+                    Text(current.map { $0.artist ?? $0.appName } ?? "").font(.system(size: 11, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                InlineVisualizer(settings: s.notchVisualizer, store: store, session: session, height: 14,
+                                 colors: s.notchColors(artwork: session.artworkColor))
+            }
+            .padding(.horizontal, 14 + NotchLayout.shoulder(.peek))
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
     }
 
     private func artwork(side: CGFloat, radius: CGFloat) -> some View {
@@ -324,6 +363,7 @@ final class NotchWindowController {
 
     func close() {
         expandWork?.cancel()
+        peekWork?.cancel()
         shrinkWork?.cancel()
         stickyTimer?.invalidate()
         panel.orderOut(nil)
@@ -344,7 +384,7 @@ final class NotchWindowController {
         // Off a notch, "while playing" with no session at all leaves nothing on screen, not even the hover strip.
         let shown = !hidden && (model.geometry.hasNotch || s.notchVisibility != .whilePlaying || session.current != nil)
         guard shown else { close(); model.phase = .rest; return }
-        if model.phase != .expanded { go(resting) } else { setFrame(for: .expanded) }
+        if model.phase == .expanded || model.phase == .peek { setFrame(for: model.phase) } else { go(resting) }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -354,6 +394,24 @@ final class NotchWindowController {
         case .whilePlaying: return session.current?.isPlaying == true ? .compact : .rest
         case .onHover: return .rest
         }
+    }
+
+    private var peekWork: DispatchWorkItem?
+
+    /// Shows a song notification for `duration`, unless the player is open (the song is already in view).
+    /// `false` when this display isn't showing the notch.
+    func peek(duration: TimeInterval) -> Bool {
+        guard panel.isVisible else { return false }
+        guard model.phase != .expanded else { return true }
+        peekWork?.cancel()
+        go(.peek)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.model.phase == .peek else { return }
+            self.go(self.resting)
+        }
+        peekWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        return true
     }
 
     private var canExpand: Bool { session.current != nil || store.settings.notchVisibility == .always }
@@ -497,12 +555,22 @@ final class NotchController {
     /// The displays to show on: the main display (the one with the menu bar in System Settings › Displays), a
     /// chosen one (main while it's disconnected), or all.
     static func targets(_ s: Settings, displays: [UInt32]) -> [UInt32] {
+        targets(s.notchDisplays, chosen: s.notchDisplayID, displays: displays)
+    }
+
+    /// Also used for banner notifications.
+    static func targets(_ choice: NotchDisplays, chosen: UInt32, displays: [UInt32]) -> [UInt32] {
         guard let main = displays.first else { return [] }
-        switch s.notchDisplays {
+        switch choice {
         case .main: return [main]
-        case .selected: return [displays.contains(s.notchDisplayID) ? s.notchDisplayID : main]
+        case .selected: return [displays.contains(chosen) ? chosen : main]
         case .all: return displays
         }
+    }
+
+    /// A song notification in every notch that's showing; `false` if none is (then a banner is used).
+    func peek(duration: TimeInterval) -> Bool {
+        windows.values.map { $0.peek(duration: duration) }.contains(true)
     }
 
     private func rebuild() {

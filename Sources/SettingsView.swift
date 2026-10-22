@@ -15,10 +15,11 @@ struct SettingsView: View {
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             MenuBarTab(store: store, session: session).tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
             NotchTab(store: store, session: session).tabItem { Label("Notch", systemImage: "rectangle.topthird.inset.filled") }
+            LyricsTab(store: store, session: session).tabItem { Label("Lyrics & Alerts", systemImage: "quote.bubble") }
             AppearanceTab(store: store, session: session).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
         }
-        .frame(width: 640, height: 600)
+        .frame(width: 740, height: 600)
     }
 }
 
@@ -807,6 +808,86 @@ private struct NotchTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct LyricsTab: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        Form {
+            Section("Lyrics") {
+                Toggle("Show lyrics window", isOn: $store.settings.lyricsWindow.enabled)
+                Toggle("Current line under the Mini Player", isOn: $store.settings.lyricsInMiniPlayer)
+                Toggle("Current line in the open Dynamic Notch", isOn: $store.settings.lyricsInNotch)
+                SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
+                LabeledContent("This song", value: Self.describe(session.lyrics.state))
+            }
+            Section("Where lyrics come from") {
+                Toggle("Look up lyrics online (LRCLIB)", isOn: $store.settings.lyricsOnline)
+                Text("Without online lookup, Auralis only uses lyrics already on this Mac: a .lrc file next to a song file in Music (timed), or lyrics saved in Music's Get Info (timed if written in LRC format). Apple Music and Spotify don't share their own lyrics with other apps, so streamed songs usually need online lookup.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Online lookup sends the song's title, artist, album and length to lrclib.net, a free, community-run lyrics database with an open API. Its lyrics are contributed by users and aren't licensed from music publishers, so they can be missing, mistimed or wrong.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            WindowBehaviorSection(window: $store.settings.lyricsWindow)
+            Section("Song notifications") {
+                Toggle("Show song notifications", isOn: $store.settings.notifyEnabled)
+                Toggle("When the song changes", isOn: $store.settings.notifyOnTrackChange)
+                Toggle("When playback starts", isOn: $store.settings.notifyOnPlaybackStart)
+                Picker("Style", selection: $store.settings.notifyStyle) {
+                    Text("Floating banner").tag(NotifyStyle.banner)
+                    Text("Dynamic Notch").tag(NotifyStyle.notch)
+                }
+                .pickerStyle(.segmented)
+                if s.notifyStyle == .notch && !s.notchEnabled {
+                    Text("The Dynamic Notch is off (Settings › Notch), so notifications use the banner.").font(.caption).foregroundStyle(.secondary)
+                }
+                SliderRow(title: "Duration", value: $store.settings.notifyDuration, range: Settings.notifyDurationRange, step: 0.5,
+                          format: { String(format: "%.1f s", $0) })
+                if s.notifyStyle == .banner || !s.notchEnabled {
+                    Picker("Position", selection: $store.settings.notifyPosition) {
+                        Text("Top left").tag(BannerPosition.topLeft)
+                        Text("Top center").tag(BannerPosition.topCenter)
+                        Text("Top right").tag(BannerPosition.topRight)
+                        Text("Bottom left").tag(BannerPosition.bottomLeft)
+                        Text("Bottom center").tag(BannerPosition.bottomCenter)
+                        Text("Bottom right").tag(BannerPosition.bottomRight)
+                    }
+                    Picker("Displays", selection: $store.settings.notifyDisplays) {
+                        Text("Main display").tag(NotchDisplays.main)
+                        Text("Chosen display").tag(NotchDisplays.selected)
+                        Text("All displays").tag(NotchDisplays.all)
+                    }
+                    if s.notifyDisplays == .selected {
+                        Picker("Display", selection: $store.settings.notifyDisplayID) {
+                            if !NSScreen.screens.map(ScreenGeometry.id(of:)).contains(s.notifyDisplayID) { Text("Choose…").tag(s.notifyDisplayID) }
+                            ForEach(NSScreen.screens, id: \.self) { Text($0.localizedName).tag(ScreenGeometry.id(of: $0)) }
+                        }
+                    }
+                }
+                Toggle("Tint with album artwork colors", isOn: $store.settings.notifyArtworkColors)
+                Button("Show Test Notification") { NotificationCenter.default.post(name: .auralisTestNotification, object: nil) }
+                    .disabled(session.current == nil)
+                Text("Shown once per song: switching sources, a metadata refresh or a pause shorter than two seconds doesn't repeat it. Not shown on displays running a full-screen app.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    static func describe(_ state: LyricsState) -> String {
+        switch state {
+        case .off: return "Lyrics are off"
+        case .loading: return "Looking…"
+        case .synced(_, let source): return "Timed lyrics from \(source)"
+        case .plain(_, let source): return "Lyrics from \(source) (not timed)"
+        case .instrumental(let source): return "Instrumental (\(source))"
+        case .unavailable: return "None found"
+        case .failed: return "Lookup failed"
+        }
     }
 }
 

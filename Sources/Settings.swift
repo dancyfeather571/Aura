@@ -71,6 +71,9 @@ enum NotchVisibility: String, Codable, CaseIterable { case always, whilePlaying,
 enum NotchTrigger: String, Codable, CaseIterable { case hover, click }
 enum NotchInfo: String, Codable, CaseIterable { case titleAndArtist, title, artist, hidden }
 
+enum NotifyStyle: String, Codable, CaseIterable { case banner, notch }
+enum BannerPosition: String, Codable, CaseIterable { case topLeft, topCenter, topRight, bottomLeft, bottomCenter, bottomRight }
+
 enum MenuPlayerLayout: String, Codable, CaseIterable { case compact, expanded }
 enum TextTruncation: String, Codable, CaseIterable { case end, middle, start }
 
@@ -207,6 +210,27 @@ struct Settings: Codable, Equatable {
     var notchHaptics = false
     var notchOverFullScreen = false
 
+    // Lyrics
+    var lyricsWindow = WidgetWindowSettings(enabled: false, cornerRadius: 18)
+    var lyricsWidth = 340.0
+    var lyricsHeight = 420.0
+    var lyricsFontSize = 17.0
+    /// Look lyrics up on LRCLIB (sends title, artist, album and duration). Off: only lyrics already on this Mac.
+    var lyricsOnline = false
+    var lyricsInMiniPlayer = false
+    var lyricsInNotch = false
+
+    // Song notifications
+    var notifyEnabled = false
+    var notifyOnTrackChange = true
+    var notifyOnPlaybackStart = false
+    var notifyStyle = NotifyStyle.banner
+    var notifyDuration = 3.0
+    var notifyPosition = BannerPosition.topRight
+    var notifyDisplays = NotchDisplays.main
+    var notifyDisplayID: UInt32 = 0
+    var notifyArtworkColors = true
+
     // Appearance
     var theme = Theme.dark
     var accentHex = "#8E7CFF"
@@ -225,6 +249,10 @@ struct Settings: Codable, Equatable {
     static let artworkSizeRange = 120.0...600.0
     static let dockWidthRange = 220.0...720.0
     static let dockHeightRange = 40.0...120.0
+    static let lyricsWidthRange = 220.0...720.0
+    static let lyricsHeightRange = 160.0...900.0
+    static let lyricsFontRange = 12.0...30.0
+    static let notifyDurationRange = 1.0...5.0
     static let notchWingRange = 40.0...200.0
     static let notchExtraHeightRange = 0.0...16.0
     static let notchExpandedWidthRange = 320.0...560.0
@@ -232,6 +260,9 @@ struct Settings: Codable, Equatable {
     static let menuControlsSizeRange = 14.0...22.0
     static let menuControlsSpacingRange = 0.0...12.0
     static let menuPlayerWidthRange = 80.0...400.0
+
+    /// Lyrics are only looked up while something shows them.
+    var lyricsWanted: Bool { lyricsWindow.enabled || lyricsInMiniPlayer || lyricsInNotch }
 
     /// The buttons a surface shows: none unless the feature and that surface are both on.
     func secondary(_ surface: Bool) -> SecondaryButtons {

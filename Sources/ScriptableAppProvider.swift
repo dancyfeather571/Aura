@@ -202,6 +202,36 @@ final class ScriptableAppProvider: MusicProvider {
         }
     }
 
+    /// Music only: lyrics saved with the current track and its file path (local files), if it's still the song
+    /// titled `title` (matched by title, so a Music session seen through system Now Playing works too).
+    /// Streamed Apple Music tracks have neither.
+    func localLyrics(title: String) async -> (lyrics: String?, path: String?) {
+        guard app.kind == .appleMusic else { return (nil, nil) }
+        return await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self, self.isRunning, let list = self.run(Self.musicLyricsScript).descriptor, list.numberOfItems >= 3,
+                      list.atIndex(1)?.stringValue == title else { return continuation.resume(returning: (nil, nil)) }
+                continuation.resume(returning: (PlaybackSnapshot.clean(list.atIndex(2)?.stringValue),
+                                                PlaybackSnapshot.clean(list.atIndex(3)?.stringValue)))
+            }
+        }
+    }
+
+    private static let musicLyricsScript = """
+    tell application id "com.apple.Music"
+        set t to current track
+        set l to ""
+        try
+            set l to lyrics of t
+        end try
+        set p to ""
+        try
+            set p to POSIX path of (location of t)
+        end try
+        return {name of t, l, p}
+    end tell
+    """
+
     // MARK: - Background work
 
     private func poll() {

@@ -26,6 +26,8 @@ final class MusicSessionManager {
     private(set) var artworkColor: NSColor?
     private(set) var statuses: [ProviderKind: ProviderStatus] = [:]
     private(set) var snapshots: [ProviderKind: PlaybackSnapshot] = [:]
+    /// The current song's lyrics, filled in by `LyricsService` while a surface shows them.
+    let lyrics = LyricsModel()
 
     /// `nil` = automatic selection.
     var manualSource: ProviderKind? { didSet { reselect() } }

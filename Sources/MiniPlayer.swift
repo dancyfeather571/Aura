@@ -132,6 +132,7 @@ struct MiniPlayerView: View {
                 }
             }
             .shadow(color: transparent ? .clear : glow?.opacity(0.7) ?? .black.opacity(0.3), radius: glow == nil ? 10 : 18, y: glow == nil ? 4 : 0)
+            .overlay(alignment: .bottom) { if s.lyricsInMiniPlayer { LyricCaption(session: session, width: m.size.width) } }
             .background {
                 ZStack {
                     // The window server passes clicks through fully transparent pixels; this keeps Transparent draggable.

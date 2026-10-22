@@ -45,6 +45,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var dockTile: DockTileController?
     private var menuBar: MenuBarController?
     private var notch: NotchController?
+    private var lyrics: LyricsService?
+    private var notifications: SongNotificationController?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -56,7 +58,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
         applySessionSettings(settings.settings)
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
-        widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session)]
+        widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session),
+                   LyricsWidgetController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
         installMainMenu()
         dockTile = DockTileController(store: settings, session: session)
@@ -66,6 +69,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
             return menu
         }, toggleMiniPlayer: { [weak self] in self?.toggleMiniPlayer() })
         notch = NotchController(store: settings, session: session)
+        lyrics = LyricsService(store: settings, session: session)
+        notifications = SongNotificationController(store: settings, session: session, notch: notch)
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
         shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
         settings.observe { [weak self] old, new in
@@ -170,10 +175,12 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         menu.addItem(ClosureMenuItem("Show Mini Player", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Dock Companion", checked: s.dock.enabled) { [weak self] in self?.settings.settings.dock.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Dynamic Notch", checked: s.notchEnabled) { [weak self] in self?.settings.settings.notchEnabled.toggle() })
-        if s.artwork.clickThrough || s.dock.clickThrough {
+        menu.addItem(ClosureMenuItem("Show Lyrics", checked: s.lyricsWindow.enabled) { [weak self] in self?.settings.settings.lyricsWindow.enabled.toggle() })
+        if s.artwork.clickThrough || s.dock.clickThrough || s.lyricsWindow.clickThrough {
             menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in
                 self?.settings.settings.artwork.clickThrough = false
                 self?.settings.settings.dock.clickThrough = false
+                self?.settings.settings.lyricsWindow.clickThrough = false
             })
         }
         let toggle = ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() }

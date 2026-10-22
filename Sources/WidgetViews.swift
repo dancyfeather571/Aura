@@ -519,6 +519,7 @@ struct ArtworkWidgetView: View {
                     .background(InteractionLayer(ui: ui, actions: actions))
             }
         }
+        .overlay(alignment: .bottom) { if s.lyricsInMiniPlayer { LyricCaption(session: session, width: side) } }
         .padding(margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(s.animation(), value: showControls)

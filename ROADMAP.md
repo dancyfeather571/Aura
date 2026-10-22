@@ -11,8 +11,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 | 4 | Menu bar: Controls mode and Player mode (independent or combined), visualizer, own colors | **Done** |
 | 4.5 | Secondary buttons: Shuffle, Loop (off/all/one), Favorite, Volume, Copy Song Link; up to 5 a side, editor + preview | **Done** |
 | 5 | Dynamic Notch: compact + open player, hover/click with delay, per-display, sizes, notch-less fallback, full-screen aware | **Done** |
-| 6 | Song notifications (standard or notch-style), then lyrics | Next |
-| 7 | Real audio-reactive visualizer (only if enabled; investigate first) | |
+| 6 | Lyrics (window, Mini Player and notch line; synced or static) and song notifications (banner or notch) | **Done** |
+| 7 | Real audio-reactive visualizer (only if enabled; investigate first) | Next |
 
 ## Shared building blocks
 
@@ -32,6 +32,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   `safeAreaInsets` and the auxiliary top areas; `NotchLayout` gives every phase (rest, compact, expanded) its size, so the
   view and the window agree. The window grows before the shape animates and shrinks after, so tracking stays exact and
   clicks outside the shape pass through. Song notifications in notch style (phase 6) can reuse `NotchView`.
+- `LyricsService` publishes the current song's lyrics on `session.lyrics`, so any surface can show them;
+  `CurrentLyricLine` is the reusable one-line view. `SongNotificationController` shows `SongBannerView` or a notch `peek`.
 - `MenuBarController` adds the Controls and Player status items beside the Auralis icon, which is untouched. Their
   SwiftUI views reuse `TransportControls` (`compact`: equal buttons, larger glyphs), `InlineVisualizer`, `ControlStyle`
   and the visualizer palette (`Settings.palette`, with the menu bar's own color choice).
@@ -77,5 +79,15 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 - **Audio-reactive visualizer.** On macOS 14.2+, Core Audio process taps (`AudioHardwareCreateProcessTap`) can read a
   player's output. They need the "System Audio Recording" permission, so they belong behind an explicit toggle. The
   decorative mode comes first.
-- **Lyrics.** Neither Apple Music nor Spotify exposes synced lyrics publicly. Music's AppleScript `lyrics` property returns only
-  embedded (usually local-file) lyrics. Third-party lyric APIs need licensing review before shipping.
+- **Lyrics.** Apple Music and Spotify license their lyrics (Musixmatch, LyricFind) and share them with no other app;
+  their private endpoints aren't used. Music's AppleScript `lyrics` is empty for streamed tracks; it has lyrics saved in
+  Get Info for your own files, and Auralis also reads a `.lrc` file beside a local track. Online lookup uses LRCLIB
+  (lrclib.net): free, open, documented API (no key, a User-Agent requested), timed LRC. Its lyrics are user-contributed
+  and not licensed from publishers, so it's an explicit opt-in that discloses what's sent; a commercial release would
+  need a licensed provider (Musixmatch or LyricFind agreements and keys). Exact `/api/get` needs album and duration
+  to match, so `/api/search` (within 3 s) is the fallback. Lyrics views wake only when a line starts
+  (`LyricLine.schedule`); polling at 4 Hz cost about 10% CPU.
+- **Song notifications.** In-app banners or the notch, not macOS notifications (those would need the Notification
+  permission and can't show the notch style). `NotificationTrigger` compares songs by normalized title only, so source
+  switches and metadata refreshes don't repeat; the same song isn't announced twice within 10 s, a stop under 2 s isn't
+  a new start, and nothing is announced during the first 4 s after launch.
