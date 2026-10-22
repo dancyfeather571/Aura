@@ -6,10 +6,11 @@ struct ScreenGeometry: Equatable {
     var visibleFrame: CGRect
 
     static var current: [ScreenGeometry] {
-        NSScreen.screens.map { screen in
-            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-            return ScreenGeometry(id: id, frame: screen.frame, visibleFrame: screen.visibleFrame)
-        }
+        NSScreen.screens.map { ScreenGeometry(id: id(of: $0), frame: $0.frame, visibleFrame: $0.visibleFrame) }
+    }
+
+    static func id(of screen: NSScreen) -> UInt32 {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }
 }
 

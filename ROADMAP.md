@@ -10,8 +10,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 | 3 | Shared visualizer: bars, waveform, dots, lines; Mini Player and Dock companion; artwork/system/custom colors | **Done** |
 | 4 | Menu bar: Controls mode and Player mode (independent or combined), visualizer, own colors | **Done** |
 | 4.5 | Secondary buttons: Shuffle, Loop (off/all/one), Favorite, Volume, Copy Song Link; up to 5 a side, editor + preview | **Done** |
-| 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback; reuse `TransportControls(secondary:)` | Next |
-| 6 | Song notifications (standard or notch-style), then lyrics | |
+| 5 | Dynamic Notch: compact + open player, hover/click with delay, per-display, sizes, notch-less fallback, full-screen aware | **Done** |
+| 6 | Song notifications (standard or notch-style), then lyrics | Next |
 | 7 | Real audio-reactive visualizer (only if enabled; investigate first) | |
 
 ## Shared building blocks
@@ -28,6 +28,10 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   Appearance) to any surface; the Mini Player and Dock companion use it, and the notch should too. Pass `maxWidth`:
   a wider row is scaled down as a whole, so the same buttons show at every widget size (Minimal grows to fit them). The menu bar keeps
   its fixed three buttons because its click mapping depends on that layout.
+- `NotchController` keeps one `NotchWindowController` per chosen display. `NotchGeometry` reads the camera housing from
+  `safeAreaInsets` and the auxiliary top areas; `NotchLayout` gives every phase (rest, compact, expanded) its size, so the
+  view and the window agree. The window grows before the shape animates and shrinks after, so tracking stays exact and
+  clicks outside the shape pass through. Song notifications in notch style (phase 6) can reuse `NotchView`.
 - `MenuBarController` adds the Controls and Player status items beside the Auralis icon, which is untouched. Their
   SwiftUI views reuse `TransportControls` (`compact`: equal buttons, larger glyphs), `InlineVisualizer`, `ControlStyle`
   and the visualizer palette (`Settings.palette`, with the menu bar's own color choice).
@@ -62,6 +66,12 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 - **Dock companion vs. Dock.** The companion remains a floating window placed beside the Dock. There's no supported
   API to embed views in the Dock. The supported integrations are the tile image, the badge, and the Dock menu (now used
   for playback controls).
+- **Notch.** The resting shape sits inside the camera housing (invisible on the display, though screenshots show it).
+  Displays without a notch get a pill at the top center; their resting state is a 3 pt hover strip on the top edge.
+  `.canJoinAllSpaces` windows show in full-screen Spaces even without `.fullScreenAuxiliary`, so "Show over full-screen
+  apps" off reads each display's current Space type (`CGSCopyManagedDisplaySpaces`, type 4 = full screen; private,
+  read-only, loaded with `dlsym`) on every Space change. Synthetic pointer events can't enter the camera area itself,
+  so hover was tested in the lower part of the notch and the sides.
 - **Haptics (notch phase).** `NSHapticFeedbackManager` only reaches Force Touch trackpads, and only while a finger is on
   the trackpad. Offer it only for hover via a built-in or Magic Trackpad, and label it that way.
 - **Audio-reactive visualizer.** On macOS 14.2+, Core Audio process taps (`AudioHardwareCreateProcessTap`) can read a

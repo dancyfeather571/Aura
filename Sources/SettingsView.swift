@@ -14,10 +14,11 @@ struct SettingsView: View {
             DockTab(store: store, session: session).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             MenuBarTab(store: store, session: session).tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
+            NotchTab(store: store, session: session).tabItem { Label("Notch", systemImage: "rectangle.topthird.inset.filled") }
             AppearanceTab(store: store, session: session).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
         }
-        .frame(width: 560, height: 560)
+        .frame(width: 640, height: 600)
     }
 }
 
@@ -686,6 +687,7 @@ private struct SecondaryButtonsSection: View {
                 }
                 Toggle("In the Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
                 Toggle("In the Dock companion", isOn: $store.settings.secondaryInDock)
+                Toggle("In the Dynamic Notch", isOn: $store.settings.secondaryInNotch)
                 Text("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. In smaller layouts the whole row shrinks to fit, so the same buttons always show.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -716,6 +718,95 @@ private struct SecondaryButtonsSection: View {
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.3)
             .help(help)
+    }
+}
+
+private struct NotchTab: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        let screens = NSScreen.screens
+        let notched = screens.contains { NotchGeometry($0).hasNotch }
+        Form {
+            Section {
+                Toggle("Show the Dynamic Notch", isOn: $store.settings.notchEnabled)
+                Text(notched
+                     ? "Grows out of the camera housing: song info either side of it, and the full player when you open it."
+                     : "None of your displays has a notch, so Auralis draws one at the top center of the screen.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Where") {
+                Picker("Displays", selection: $store.settings.notchDisplays) {
+                    Text("Main display").tag(NotchDisplays.main)
+                    Text("Chosen display").tag(NotchDisplays.selected)
+                    Text("All displays").tag(NotchDisplays.all)
+                }
+                if s.notchDisplays == .selected {
+                    Picker("Display", selection: $store.settings.notchDisplayID) {
+                        if !screens.map(ScreenGeometry.id(of:)).contains(s.notchDisplayID) {
+                            Text("Choose…").tag(s.notchDisplayID)
+                        }
+                        ForEach(screens, id: \.self) { screen in
+                            Text(screen.localizedName + (NotchGeometry(screen).hasNotch ? " (notch)" : "")).tag(ScreenGeometry.id(of: screen))
+                        }
+                    }
+                }
+                Toggle("Show over full-screen apps", isOn: $store.settings.notchOverFullScreen)
+            }
+            Section("Behavior") {
+                Picker("Visible", selection: $store.settings.notchVisibility) {
+                    Text("Always").tag(NotchVisibility.always)
+                    Text("While playing").tag(NotchVisibility.whilePlaying)
+                    Text("On hover").tag(NotchVisibility.onHover)
+                }
+                Picker("Open the player", selection: $store.settings.notchTrigger) {
+                    Text("On hover").tag(NotchTrigger.hover)
+                    Text("On click").tag(NotchTrigger.click)
+                }
+                if s.notchTrigger == .hover {
+                    SliderRow(title: "Hover delay", value: $store.settings.notchHoverDelay, range: 0...2, step: 0.1,
+                              format: { String(format: "%.1f s", $0) })
+                    Toggle("Haptic feedback when it opens", isOn: $store.settings.notchHaptics)
+                    Text("Needs a Force Touch trackpad (built-in or Magic Trackpad), with a finger on it. Mice can't give haptic feedback.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section("Content") {
+                Picker("Song info", selection: $store.settings.notchInfo) {
+                    Text("Title and artist").tag(NotchInfo.titleAndArtist)
+                    Text("Title only").tag(NotchInfo.title)
+                    Text("Artist only").tag(NotchInfo.artist)
+                    Text("Hidden").tag(NotchInfo.hidden)
+                }
+                Toggle("Show album artwork", isOn: $store.settings.notchShowArtwork)
+                Toggle("Album artwork glow when open", isOn: $store.settings.notchArtworkGlow)
+            }
+            Section("Size and position") {
+                SliderRow(title: "Width beside the notch", value: $store.settings.notchWingWidth, range: Settings.notchWingRange, step: 5)
+                SliderRow(title: "Extra height", value: $store.settings.notchExtraHeight, range: Settings.notchExtraHeightRange)
+                SliderRow(title: "Open width", value: $store.settings.notchExpandedWidth, range: Settings.notchExpandedWidthRange, step: 10)
+                SliderRow(title: "Horizontal offset", value: $store.settings.notchOffsetX, range: Settings.notchOffsetRange, step: 10)
+                Text("The offset applies to displays without a notch; a physical notch fixes the position. Keep the width modest: wide song info covers menu titles and status icons beside the notch.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            VisualizerSection(visualizer: $store.settings.notchVisualizer, store: store, session: session, inlineSupported: true,
+                              colors: s.notchColors(artwork: session.artworkColor), placements: false)
+            Section("Visualizer colors") {
+                Picker("Colors", selection: $store.settings.notchColor) {
+                    Text("Match album artwork").tag(VisualizerColor.artwork)
+                    Text("System accent color").tag(VisualizerColor.systemAccent)
+                    Text("Custom").tag(VisualizerColor.custom)
+                }
+                if s.notchColor == .custom {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(nsColor: NSColor(hex: store.settings.notchHex) ?? .systemPink) },
+                        set: { store.settings.notchHex = NSColor($0).hexString }), supportsOpacity: false)
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }
 

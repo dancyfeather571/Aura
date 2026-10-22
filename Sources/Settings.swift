@@ -66,6 +66,11 @@ struct SecondaryButtons: Codable, Equatable, Hashable {
     }
 }
 
+enum NotchDisplays: String, Codable, CaseIterable { case main, selected, all }
+enum NotchVisibility: String, Codable, CaseIterable { case always, whilePlaying, onHover }
+enum NotchTrigger: String, Codable, CaseIterable { case hover, click }
+enum NotchInfo: String, Codable, CaseIterable { case titleAndArtist, title, artist, hidden }
+
 enum MenuPlayerLayout: String, Codable, CaseIterable { case compact, expanded }
 enum TextTruncation: String, Codable, CaseIterable { case end, middle, start }
 
@@ -176,6 +181,31 @@ struct Settings: Codable, Equatable {
     var secondaryButtons = SecondaryButtons(left: [.shuffle], right: [.loop, .favorite])
     var secondaryInMiniPlayer = true
     var secondaryInDock = true
+    var secondaryInNotch = true
+
+    // Dynamic Notch
+    var notchEnabled = false
+    var notchDisplays = NotchDisplays.main
+    /// For `.selected`; falls back to the main display while that display is disconnected.
+    var notchDisplayID: UInt32 = 0
+    var notchVisibility = NotchVisibility.whilePlaying
+    var notchTrigger = NotchTrigger.hover
+    var notchHoverDelay = 0.2
+    var notchInfo = NotchInfo.titleAndArtist
+    var notchShowArtwork = true
+    var notchVisualizer = VisualizerSettings(enabled: true)
+    /// Room for song info on each side of the camera (or of the center, without a notch).
+    var notchWingWidth = 90.0
+    /// Extends the compact notch below the menu bar.
+    var notchExtraHeight = 0.0
+    var notchExpandedWidth = 400.0
+    /// Horizontal shift on displays without a notch (a physical notch fixes the position).
+    var notchOffsetX = 0.0
+    var notchColor = VisualizerColor.artwork
+    var notchHex = "#FF5E7E"
+    var notchArtworkGlow = true
+    var notchHaptics = false
+    var notchOverFullScreen = false
 
     // Appearance
     var theme = Theme.dark
@@ -195,6 +225,10 @@ struct Settings: Codable, Equatable {
     static let artworkSizeRange = 120.0...600.0
     static let dockWidthRange = 220.0...720.0
     static let dockHeightRange = 40.0...120.0
+    static let notchWingRange = 40.0...200.0
+    static let notchExtraHeightRange = 0.0...16.0
+    static let notchExpandedWidthRange = 320.0...560.0
+    static let notchOffsetRange = -400.0...400.0
     static let menuControlsSizeRange = 14.0...22.0
     static let menuControlsSpacingRange = 0.0...12.0
     static let menuPlayerWidthRange = 80.0...400.0
