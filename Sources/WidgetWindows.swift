@@ -58,10 +58,13 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     var openSettings: () -> Void = {}
     /// Global show/hide toggle (shortcut / menu bar) layered on top of each widget's own `enabled` flag.
     var globallyHidden = false { didSet { applyVisibility() } }
+    /// Hidden because the thing it accompanies is hidden (the Dock companion while the Dock is hidden).
+    var autoHidden = false
 
     private let settingsPath: WritableKeyPath<Settings, WidgetWindowSettings>
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private var applyingFrame = false
+    private var transitioning = false
     private var resizeStart: Settings?
     private var screenObserver: NSObjectProtocol?
     private var screenWork: DispatchWorkItem?
@@ -153,7 +156,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyFrame() {
-        guard pendingMove == nil else { return } // The user is dragging; the window server owns the frame.
+        guard pendingMove == nil, !transitioning else { return } // The user is dragging, or a transition owns the frame.
         let settings = store.settings
         let content = contentSize(settings)
         let size = CGSize(width: content.width + margin * 2, height: content.height + margin * 2)
@@ -167,13 +170,44 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
             windowSettings.placement = WidgetLayoutStore.placement(for: fallback, screens: screens) // Re-enters apply(); harmless.
         }
         guard let frame = frame.map({ $0.integral }), frame != panel.frame else { return }
+        if panel.isVisible, panel.alphaValue > 0,
+           let from = WidgetLayoutStore.placement(for: panel.frame, screens: screens)?.displayID,
+           let to = WidgetLayoutStore.placement(for: frame, screens: screens)?.displayID, from != to {
+            return moveAcrossDisplays(to: frame)
+        }
         applyingFrame = true
         panel.setFrame(frame, display: true)
         applyingFrame = false
     }
 
+    /// With "Displays have separate Spaces" (the macOS default) a window can't straddle two displays, so sliding
+    /// it across would be cut off at the display edge mid-way. Fade out, move while invisible, then fade in with a short
+    /// rise on the new display. Only the window's alpha and frame animate; the content isn't re-rendered.
+    private func moveAcrossDisplays(to frame: CGRect) {
+        transitioning = true
+        let duration = 0.18 / max(0.25, store.settings.animationSpeed)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.applyingFrame = true
+            self.panel.setFrame(frame.offsetBy(dx: 0, dy: -8), display: false)
+            self.applyingFrame = false
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = duration * 1.5
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                if self.wantsVisible { self.panel.animator().alphaValue = CGFloat(self.windowSettings.opacity) }
+                self.panel.animator().setFrame(frame, display: true)
+            }, completionHandler: { [weak self] in
+                self?.transitioning = false
+                self?.applyFrame() // Settle on anything that changed meanwhile.
+            })
+        })
+    }
+
     func applyVisibility() {
-        let show = windowSettings.enabled && !globallyHidden
+        let show = windowSettings.enabled && !globallyHidden && !autoHidden
         let opacity = CGFloat(windowSettings.opacity)
         let duration = 0.2 / max(0.25, store.settings.animationSpeed)
         wantsVisible = show
@@ -211,7 +245,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
 
     /// Fires continuously while dragging; persist once the window has been still for a moment.
     func windowDidMove(_ notification: Notification) {
-        guard !applyingFrame else { return }
+        guard !applyingFrame, !transitioning else { return }
         pendingMove?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
@@ -285,8 +319,12 @@ final class ArtworkWidgetController: WidgetWindowController {
 
 final class DockWidgetController: WidgetWindowController {
     private var observers: [NSObjectProtocol] = []
-    private var edgeMonitor: Any?
-    private var edgeCheck: DispatchWorkItem?
+    private var cursorMonitor: Any?
+    private var checks: [DispatchWorkItem] = []
+    private var checksUntil = Date.distantPast
+    private var cursorZone = 0
+    /// Whether the real Dock is showing (not auto-hidden, not hidden by a full-screen app). Separate from its location.
+    private var dockVisible = true
     /// Reading Dock geometry costs a LaunchServices round trip per running app, so it is cached and only
     /// re-read when displays, the Dock, or running apps change, not on every settings change. If the Dock
     /// can't be located, the last known Dock is kept rather than guessing.
@@ -306,13 +344,18 @@ final class DockWidgetController: WidgetWindowController {
         // Re-measure after returning from System Settings, where Accessibility may have been granted.
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in self?.scheduleScreenRefresh() })
-        // macOS posts nothing when the Dock moves to another display; it moves when the cursor pushes against
-        // that display's Dock edge. Watching for that (a comparison per mouse move, no permission needed)
-        // avoids polling.
-        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+        // Entering or leaving a full-screen app hides or shows the Dock.
+        observers.append(workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.scheduleDockChecks()
+        })
+        // macOS posts nothing when the Dock moves to another display or auto-hides; both follow the cursor
+        // (pushing a display's Dock edge, leaving the Dock). Watching the cursor's zone (a comparison per mouse
+        // move, no permission needed) avoids polling.
+        cursorMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
             self?.cursorMoved()
         }
         apply()
+        checkDock()
     }
 
     deinit {
@@ -320,38 +363,76 @@ final class DockWidgetController: WidgetWindowController {
             NSWorkspace.shared.notificationCenter.removeObserver($0)
             NotificationCenter.default.removeObserver($0)
         }
-        if let edgeMonitor { NSEvent.removeMonitor(edgeMonitor) }
+        if let cursorMonitor { NSEvent.removeMonitor(cursorMonitor) }
+    }
+
+    override func apply() {
+        updateAutoHidden()
+        super.apply()
+    }
+
+    override func scheduleScreenRefresh() {
+        super.scheduleScreenRefresh()
+        scheduleDockChecks()
+    }
+
+    /// Follows the Dock's visibility only while placed next to it; a manually placed companion stays visible.
+    /// Never hides from under the cursor.
+    private func updateAutoHidden() {
+        autoHidden = store.settings.dockAutoPlace && !dockVisible && !ui.hovering
     }
 
     private func cursorMoved() {
         guard store.settings.dockAutoPlace, store.settings.dock.enabled else { return }
         let p = NSEvent.mouseLocation
         let edge = cachedDock?.edge ?? .bottom
-        let atEdge = NSScreen.screens.contains { screen in
+        let band = (cachedDock?.thickness ?? 80) + 20
+        // 2 = pushing a display's Dock edge (reveals or moves the Dock), 1 = over a Dock band, 0 = elsewhere.
+        let zone = NSScreen.screens.map { screen -> Int in
             let f = screen.frame
-            guard f.insetBy(dx: -1, dy: -1).contains(p) else { return false }
+            guard f.insetBy(dx: -1, dy: -1).contains(p) else { return 0 }
+            let depth: CGFloat
             switch edge {
-            case .bottom: return p.y <= f.minY + 2
-            case .left: return p.x <= f.minX + 2
-            case .right: return p.x >= f.maxX - 3
+            case .bottom: depth = p.y - f.minY
+            case .left: depth = p.x - f.minX
+            case .right: depth = f.maxX - 1 - p.x
             }
-        }
-        guard atEdge else { return }
-        // The Dock moves after a short dwell plus an animation; check once the cursor has settled.
-        edgeCheck?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.checkDockScreen(retries: 2) }
-        edgeCheck = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+            return depth <= 2 ? 2 : depth <= band ? 1 : 0
+        }.max() ?? 0
+        // Pushing the edge fires continuously: start a new round only once the last one finished, so they still run.
+        guard zone != cursorZone || (zone == 2 && Date() > checksUntil) else { return }
+        cursorZone = zone
+        scheduleDockChecks()
     }
 
-    /// Cheap check (one window list read) that only triggers a full refresh if the Dock changed displays.
-    private func checkDockScreen(retries: Int) {
-        let screens = ScreenGeometry.current
-        guard let screen = DockPositionManager.dockScreen(windows: DockPositionManager.dockWindowFrames(), screens: screens) else {
-            if retries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.checkDockScreen(retries: retries - 1) } }
-            return
+    /// The Dock reveals, hides and moves after a short delay plus an animation; sample a few times as it settles.
+    private func scheduleDockChecks() {
+        checks.forEach { $0.cancel() }
+        checksUntil = Date().addingTimeInterval(1.6)
+        checks = [0.3, 0.8, 1.6].map { delay in
+            let work = DispatchWorkItem { [weak self] in self?.checkDock() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
         }
-        if screen != cachedDock?.screen { scheduleScreenRefresh() }
+    }
+
+    /// One window-list read: whether the Dock is showing and, only while it shows, which display it is on
+    /// (a hidden Dock's window can sit on another display). A display change triggers the full re-measure.
+    private func checkDock() {
+        let frames = DockPositionManager.dockWindowFrames()
+        if !frames.isEmpty, let screen = DockPositionManager.dockScreen(windows: frames, screens: ScreenGeometry.current),
+           screen != cachedDock?.screen {
+            geometryDidChange()
+            applyFrame() // Before showing, so a hidden companion reappears on the new display, not the old one.
+        }
+        dockVisible = !frames.isEmpty
+        let wasHidden = autoHidden
+        updateAutoHidden()
+        if autoHidden != wasHidden { applyVisibility() }
+        // The Dock hid while the cursor was on the companion: look again once the cursor may have left.
+        if !dockVisible, ui.hovering {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.checkDock() }
+        }
     }
 
     override func contentSize(_ settings: Settings) -> CGSize { CGSize(width: settings.dockWidth, height: settings.dockHeight) }

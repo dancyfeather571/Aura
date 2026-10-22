@@ -172,6 +172,13 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testArtworkIsDownscaledToExactPixelsAndNeverUpscaled() {
+        let source = NSImage(size: NSSize(width: 640, height: 640), flipped: false) { r in NSColor.red.setFill(); r.fill(); return true }
+        let small = ArtworkManager.shared.image(source, key: "test-\(UUID())", pixels: 28)
+        XCTAssertEqual(small.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width, 28)
+        XCTAssertTrue(ArtworkManager.shared.image(source, key: "test-\(UUID())", pixels: 4000) === source)
+    }
+
     func testHexColorRoundTrip() {
         XCTAssertEqual(NSColor(hex: "#8E7CFF")?.hexString, "#8E7CFF")
         XCTAssertNil(NSColor(hex: "zzz"))

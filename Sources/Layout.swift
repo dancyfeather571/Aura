@@ -97,9 +97,9 @@ enum DockPositionManager {
                         length: min(span, measured ?? estimatedLength(tileSize: tile)), autohide: autohide)
     }
 
-    /// The Dock keeps one Dock-level window spanning the display it is on (still present, off-screen, when
-    /// auto-hidden). Visible frames can't tell: they aren't inset on secondary displays, and NSScreen isn't
-    /// refreshed when the Dock changes displays. Two different screens (mid-move) or none means unknown.
+    /// While shown, the Dock has one Dock-level window spanning its display. Visible frames can't tell: they
+    /// aren't inset on secondary displays, and NSScreen isn't refreshed when the Dock changes displays.
+    /// Two different screens (mid-move) or none (Dock hidden) means unknown.
     static func dockScreen(windows: [CGRect], screens: [ScreenGeometry]) -> ScreenGeometry? {
         let matches = Set(windows.compactMap { window in
             screens.first { $0.frame.insetBy(dx: -2, dy: -2).contains(window) && window.width >= $0.frame.width * 0.9 }?.id
@@ -108,9 +108,11 @@ enum DockPositionManager {
         return screens.first { $0.id == matches.first }
     }
 
-    /// Frames (Cocoa coordinates) of the Dock's Dock-level windows. Window bounds need no permission.
+    /// Frames (Cocoa coordinates) of the Dock's on-screen Dock-level windows; empty while the Dock is hidden
+    /// (auto-hide, full-screen apps). Off-screen ones are skipped: a hidden Dock's window can sit on another
+    /// display than the Dock. Window bounds need no permission.
     static func dockWindowFrames() -> [CGRect] {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
         let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
         return list.compactMap { info in
             guard info[kCGWindowOwnerName as String] as? String == "Dock", info[kCGWindowLayer as String] as? Int == dockLevel,

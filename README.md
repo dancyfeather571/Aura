@@ -79,6 +79,11 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 - **The Dock companion follows the Dock between displays.** The Dock's display is read from the Dock's own window
   (no permission). macOS posts no notification when the Dock changes displays, so Auralis re-checks when the
   cursor pushes against a screen's Dock edge (how the Dock moves), plus on display and app launch/quit changes. No polling timer.
+  Moving between displays fades out and back in with a short rise: with "Displays have separate Spaces" (the macOS
+  default) a window can't straddle two displays, so a sliding move would be cut off at the display edge.
+- **While placed next to the Dock, the companion shows and hides with it** (auto-hide, full-screen apps). Whether
+  the Dock is showing is read from its window's on-screen state; the check runs when the cursor enters or leaves the
+  Dock area or a Space changes, so it trails the Dock by roughly 0.3–0.5 s. A manually placed companion always shows.
 - **Launch at login** uses `SMAppService`. If macOS asks for approval: System Settings › General › Login Items.
 
 ## Features

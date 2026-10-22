@@ -79,6 +79,15 @@ extension ControlStyle {
     }
 }
 
+extension MusicSessionManager {
+    /// Current artwork pre-scaled to `side` points at the window's backing `scale`. `displayScale` changes when
+    /// a widget moves between Retina and non-Retina displays, which re-renders at the new pixel size.
+    func artwork(side: CGFloat, scale: CGFloat) -> NSImage? {
+        guard let artwork, let key = current?.artworkKey else { return artwork }
+        return ArtworkManager.shared.image(artwork, key: key, pixels: Int((side * scale).rounded()))
+    }
+}
+
 // MARK: - AppKit bridges
 
 /// Sits behind widget content: drags the window, tracks hover even when Auralis is inactive, and shows the context menu.
@@ -293,6 +302,7 @@ struct ArtworkWidgetView: View {
     let ui: WidgetUIState
     let actions: WidgetActions
     let margin: CGFloat
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let s = store.settings
@@ -356,7 +366,7 @@ struct ArtworkWidgetView: View {
     @ViewBuilder
     private func cover(_ s: Settings, type: Typography, side: CGFloat) -> some View {
         if let current = session.current {
-            if s.artworkShowImage, let image = session.artwork {
+            if s.artworkShowImage, let image = session.artwork(side: side, scale: displayScale) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -432,6 +442,7 @@ struct DockWidgetView: View {
     let ui: WidgetUIState
     let actions: WidgetActions
     let margin: CGFloat
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let s = store.settings
@@ -485,7 +496,7 @@ struct DockWidgetView: View {
     @ViewBuilder
     private func thumbnail(size: CGFloat, radius: CGFloat) -> some View {
         ZStack {
-            if let image = session.artwork {
+            if let image = session.artwork(side: size, scale: displayScale) {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                     .id(session.current?.artworkKey)
                     .transition(.opacity)

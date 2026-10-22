@@ -8,12 +8,14 @@ final class ArtworkManager {
 
     private let memory = NSCache<NSString, NSImage>()
     private let colors = NSCache<NSString, NSColor>()
+    private let scaled = NSCache<NSString, NSImage>()
     private let directory: URL
     private let maxDiskFiles = 60
     private let ioQueue = DispatchQueue(label: "auralis.artwork", qos: .utility)
 
     init(directory: URL? = nil) {
         memory.countLimit = 24
+        scaled.totalCostLimit = 48 << 20
         self.directory = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("com.alemartinez.Auralis/Artwork", isDirectory: true)
         try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
@@ -59,6 +61,27 @@ final class ArtworkManager {
                 DispatchQueue.main.async { completion(image) }
             }.resume()
         }
+    }
+
+    /// `image` redrawn so its shorter side is exactly `pixels`, for the size and backing scale it is shown at.
+    /// Letting the GPU shrink a 640px cover to a ~28px thumbnail samples only a few source pixels and aliases,
+    /// worst on 1x displays; Core Graphics' high-quality resampling averages them. Never upscales.
+    func image(_ image: NSImage, key: String, pixels: Int) -> NSImage {
+        guard pixels > 0, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              min(cg.width, cg.height) > pixels else { return image }
+        let cacheKey = "\(key)@\(pixels)" as NSString
+        if let hit = scaled.object(forKey: cacheKey) { return hit }
+        let ratio = CGFloat(pixels) / CGFloat(min(cg.width, cg.height))
+        let width = Int((CGFloat(cg.width) * ratio).rounded()), height = Int((CGFloat(cg.height) * ratio).rounded())
+        let space = cg.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let output = context.makeImage() else { return image }
+        let result = NSImage(cgImage: output, size: NSSize(width: width, height: height))
+        scaled.setObject(result, forKey: cacheKey, cost: width * height * 4)
+        return result
     }
 
     /// Average color of the artwork, used for the optional glow. Computed once per artwork.
