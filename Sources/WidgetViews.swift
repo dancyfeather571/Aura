@@ -318,6 +318,8 @@ struct ArtworkWidgetView: View {
             ZStack {
                 cover(s, type: type, side: side)
                     .allowsHitTesting(false)
+                VisualizerBackdrop(settings: s.miniVisualizer, placement: s.miniVisualizer.placement(inlineSupported: false),
+                                   store: store, session: session, stripHeight: side * 0.16, inset: 10)
                 if s.textPlacement == .overlay, s.artworkShowImage, let current {
                     overlayText(current, type: type)
                         .allowsHitTesting(false)
@@ -468,6 +470,9 @@ struct DockWidgetView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .allowsHitTesting(false)
+            if s.dockVisualizer.placement == .inline {
+                InlineVisualizer(settings: s.dockVisualizer, store: store, session: session, height: height * 0.34)
+            }
             if s.dockShowControls, current != nil {
                 TransportControls(session: session, size: min(max(height * 0.56, 22), 44), accent: s.accentColor,
                                   spacing: 2, style: s.dockControlStyle, plain: true)
@@ -476,7 +481,13 @@ struct DockWidgetView: View {
         .padding(.horizontal, pad + 2)
         .padding(.vertical, pad)
         .frame(width: s.dockWidth, height: height)
-        .background { background(s.dockBackground, radius: radius) }
+        .background {
+            ZStack {
+                background(s.dockBackground, radius: radius)
+                VisualizerBackdrop(settings: s.dockVisualizer, placement: s.dockVisualizer.placement, store: store, session: session,
+                                   stripHeight: height * 0.22, inset: radius * 0.5)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if ui.hovering && !s.dock.locked {

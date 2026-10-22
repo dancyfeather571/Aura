@@ -115,7 +115,13 @@ struct MiniPlayerView: View {
         return layout(s, m)
             .shadow(color: .black.opacity(transparent ? 0.6 : 0), radius: 2)
             .frame(width: m.size.width, height: m.size.height)
-            .background { MiniPlayerBackgroundView(style: s.miniBackground, radius: m.radius, session: session).allowsHitTesting(false) }
+            .background {
+                ZStack {
+                    MiniPlayerBackgroundView(style: s.miniBackground, radius: m.radius, session: session).allowsHitTesting(false)
+                    VisualizerBackdrop(settings: s.miniVisualizer, placement: inlinePlacement(s), store: store, session: session,
+                                       stripHeight: max(14, m.size.height * 0.16), inset: m.radius * 0.5)
+                }
+            }
             .clipShape(shape)
             .environment(\.colorScheme, s.miniBackground.isDark ? .dark : colorScheme)
             .overlay(alignment: .bottomTrailing) {
@@ -189,7 +195,7 @@ struct MiniPlayerView: View {
         HStack(spacing: m.pad) {
             artwork(m.art, radius: max(4, m.radius - m.pad))
             VStack(alignment: .leading, spacing: 0) {
-                caption(m, alignment: .leading)
+                caption(m, alignment: .leading, visualizer: s)
                 Spacer(minLength: 0)
                 if s.miniShowProgress, let current = session.current {
                     ProgressBar(snapshot: current, accent: s.accentColor).frame(height: MiniPlayerMetrics.progressHeight)
@@ -211,6 +217,9 @@ struct MiniPlayerView: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)
+            if inlinePlacement(s) == .inline {
+                InlineVisualizer(settings: s.miniVisualizer, store: store, session: session, height: m.art * 0.5)
+            }
             controls(s, m)
         }
         .padding(.vertical, m.pad)
@@ -221,7 +230,7 @@ struct MiniPlayerView: View {
     private func vertical(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {
         VStack(spacing: 0) {
             artwork(m.art, radius: max(4, m.radius - m.pad))
-            caption(m, alignment: .leading)
+            caption(m, alignment: .leading, visualizer: s)
                 .frame(width: m.art, height: m.type.textHeight, alignment: .leading)
                 .padding(.top, m.pad * 0.8)
                 .allowsHitTesting(false)
@@ -252,7 +261,7 @@ struct MiniPlayerView: View {
 
     private func simple(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            caption(m, alignment: .leading).frame(height: m.type.textHeight, alignment: .leading).allowsHitTesting(false)
+            caption(m, alignment: .leading, visualizer: s).frame(height: m.type.textHeight, alignment: .leading).allowsHitTesting(false)
             if s.miniShowProgress {
                 Group {
                     if let current = session.current { ProgressBar(snapshot: current, accent: s.accentColor, times: false) } else { Color.clear }
@@ -305,13 +314,24 @@ struct MiniPlayerView: View {
         .transition(.opacity)
     }
 
-    private func caption(_ m: MiniPlayerMetrics, alignment: HorizontalAlignment) -> some View {
+    private func inlinePlacement(_ s: Settings) -> VisualizerPlacement {
+        s.miniVisualizer.placement(inlineSupported: s.miniLayout.supportsInlineVisualizer)
+    }
+
+    /// Title and artist; with `visualizer`, an inline visualizer sits at the trailing edge when that placement is chosen.
+    private func caption(_ m: MiniPlayerMetrics, alignment: HorizontalAlignment, visualizer s: Settings? = nil) -> some View {
         let current = session.current
-        return VStack(alignment: alignment, spacing: 1) {
-            Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(m.type.title).lineLimit(1)
-            Text(current.map { $0.artist ?? $0.appName } ?? "Auralis").font(m.type.artist).foregroundStyle(.secondary).lineLimit(1)
+        return HStack(spacing: 6) {
+            VStack(alignment: alignment, spacing: 1) {
+                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(m.type.title).lineLimit(1)
+                Text(current.map { $0.artist ?? $0.appName } ?? "Auralis").font(m.type.artist).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .multilineTextAlignment(alignment == .center ? .center : .leading)
+            if let s, inlinePlacement(s) == .inline {
+                Spacer(minLength: 0)
+                InlineVisualizer(settings: s.miniVisualizer, store: store, session: session, height: m.type.titleSize * 1.4)
+            }
         }
-        .multilineTextAlignment(alignment == .center ? .center : .leading)
         .allowsHitTesting(false)
     }
 

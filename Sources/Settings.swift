@@ -14,6 +14,21 @@ enum MiniPlayerLayout: String, Codable, CaseIterable {
     case square, rounded, cd, spinningCD, vinyl, spinningVinyl, horizontal, horizontalSlim, vertical, minimal, simple
 }
 enum MiniPlayerBackground: String, Codable, CaseIterable { case artwork, frosted, liquidGlass, gradientBlur, solid, transparent }
+enum VisualizerStyle: String, Codable, CaseIterable { case bars, waveform, dots, lines }
+/// `inline` sits beside the title; `bottom` is a strip along the widget's bottom edge; `background` fills it, faintly.
+enum VisualizerPlacement: String, Codable, CaseIterable { case inline, bottom, background }
+enum VisualizerColor: String, Codable, CaseIterable { case artwork, systemAccent, custom }
+
+/// Per-widget visualizer options. Colors and speed are shared (`Settings.visualizer*`) so the widgets match.
+struct VisualizerSettings: Codable, Equatable {
+    var enabled = false
+    var style = VisualizerStyle.bars
+    var placement = VisualizerPlacement.inline
+    var size = 1.0
+
+    static let sizeRange = 0.5...2.0
+}
+
 enum DockTileStyle: String, Codable, CaseIterable {
     case appIcon, square, cd, vinyl, jewelCase, polaroid
     var isDisc: Bool { self == .cd || self == .vinyl }
@@ -56,6 +71,7 @@ struct Settings: Codable, Equatable {
     var miniLayout = MiniPlayerLayout.square
     var miniBackground = MiniPlayerBackground.frosted
     var miniShowProgress = true
+    var miniVisualizer = VisualizerSettings(placement: .bottom)
     var artwork = WidgetWindowSettings()
     var artworkSize = 240.0
     var artworkShowImage = true
@@ -75,6 +91,7 @@ struct Settings: Codable, Equatable {
     var dockShowArtwork = true
     var dockShowArtist = true
     var dockShowControls = true
+    var dockVisualizer = VisualizerSettings()
 
     // Dock icon (Auralis's own Dock tile, not the floating companion)
     /// Shows Auralis in the Dock and ⌘-Tab. Off keeps it a menu bar agent, as before.
@@ -93,6 +110,9 @@ struct Settings: Codable, Equatable {
     var boldTitles = true
     var artworkControlStyle = ControlStyle.standard
     var dockControlStyle = ControlStyle.standard
+    var visualizerColor = VisualizerColor.artwork
+    var visualizerHex = "#FF5E7E"
+    var visualizerSpeed = 1.0
 
     static let artworkSizeRange = 120.0...600.0
     static let dockWidthRange = 220.0...720.0

@@ -117,6 +117,11 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
   current artwork onto its icon as square artwork, a CD, a vinyl record, a jewel case, or a Polaroid. CD and vinyl can
   spin while music plays (10 fps, speed follows Appearance › Animation speed) and stop when paused. Right-clicking the
   icon shows the track and playback controls. Clicking it opens Settings. With nothing playing it shows the default icon.
+- **Visualizer** (off by default, separately for the Mini Player and the Dock companion): Bars, Waveform, Dots
+  (LED columns), or Lines. It can sit beside the title, along the bottom, or behind everything, at 0.5–2× size. Colors
+  can match the album artwork, follow the system accent color, or use a custom color. Speed is shared (Appearance ›
+  Visualizer). It's a **decorative animation**, not driven by the audio: it plays while music plays, settles when
+  paused, and goes flat when stopped. Core Animation plays it, so it adds almost no CPU.
 - Window modes per widget: Desktop (behind windows), Normal, Always on top. Optionally on all Spaces, and
   optionally over full-screen apps (`.fullScreenAuxiliary` + `.canJoinAllApplications`). Otherwise the
   widget is `.auxiliary`, which keeps it out of Stage Manager sets.
@@ -141,6 +146,7 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 | `Layout.swift` | `WidgetLayoutStore` (per-display placement and restore) and `DockPositionManager` (Dock geometry) |
 | `WidgetWindows.swift` | `WidgetPanel`, `WidgetWindowController` (levels, Spaces, click-through, persistence), artwork and Dock controllers |
 | `MiniPlayer.swift` | Mini Player layouts (`MiniPlayerMetrics` shared by the view and window controller), backgrounds, progress bar, Core Animation `DiscView` |
+| `Visualizer.swift` | `VisualizerSource` (decorative levels; the hook for real audio later), Core Animation `VisualizerView`, placements |
 | `DockTile.swift` | `DockTileRenderer` (Core Graphics icon styles; static disc layers cached) and `DockTileController` (activation policy, spin timer) |
 | `WidgetViews.swift` | SwiftUI views and AppKit bridges (drag/hover/menu layer, resize grip, glass/blur backdrop) |
 | `SettingsView.swift`, `GlobalShortcutManager.swift`, `AuralisApp.swift` | Settings UI, hotkey, app entry/coordinator/menu bar |

@@ -7,8 +7,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 |---|---|---|
 | 1 | Dock icon artwork: artwork, CD, vinyl (both can spin), jewel case, Polaroid; Dock right-click playback menu | **Done** |
 | 2 | Mini Player: rename (UI only; settings keys unchanged), 11 layouts, 6 backgrounds, live preview | **Done** |
-| 3 | Shared visualizer view (decorative bars, artwork-derived colors); added to the Dock companion and Mini Player | Next |
-| 4 | Menu bar: Controls mode and Player mode (each independent) | |
+| 3 | Shared visualizer: bars, waveform, dots, lines; Mini Player and Dock companion; artwork/system/custom colors | **Done** |
+| 4 | Menu bar: Controls mode and Player mode (each independent) | Next |
 | 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback | |
 | 6 | Song notifications (standard or notch-style), then lyrics | |
 | 7 | Real audio-reactive visualizer (only if enabled; investigate first) | |
@@ -18,7 +18,10 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 - `DockTileRenderer` (Core Graphics) draws the disc, case, and Polaroid styles. `discParts` splits a disc into static
   layers and a print layer for the Mini Player's Core Animation `DiscView`, so the Dock icon and the Mini Player match.
 - `MiniPlayerBackgroundView` (backgrounds) and `ProgressBar` are reusable. The notch and the menu bar player should use them.
-- Phase 3's visualizer is a single SwiftUI view that animates only while playing and visible. Every surface uses it.
+- `VisualizerView` (Core Animation) is the visualizer for every surface. The decorative loop is baked into
+  keyframes that the window server plays back: about 0.5% app CPU while playing, the same as with it off, and it
+  freezes when paused. The first version used a 30 fps SwiftUI `Canvas` and cost 12%. Real audio would add a
+  `VisualizerSource` case that pushes live levels onto the same layers.
 
 ## Platform findings
 

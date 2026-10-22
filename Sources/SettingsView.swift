@@ -11,7 +11,7 @@ struct SettingsView: View {
         TabView {
             GeneralTab(store: store, shortcuts: shortcuts).tabItem { Label("General", systemImage: "gearshape") }
             ArtworkTab(store: store, session: session).tabItem { Label("Mini Player", systemImage: "play.square") }
-            DockTab(store: store).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
+            DockTab(store: store, session: session).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
@@ -211,6 +211,8 @@ private struct ArtworkTab: View {
                     Text("Never").tag(ControlsMode.never)
                 }
             }
+            VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
+                              inlineSupported: layout.supportsInlineVisualizer)
             WindowBehaviorSection(window: $store.settings.artwork)
             Section {
                 Button("Reset Position and Size") {
@@ -306,6 +308,7 @@ private extension MiniPlayerBackground {
 
 private struct DockTab: View {
     @Bindable var store: SettingsStore
+    let session: MusicSessionManager
     @State private var preciseSize = AXIsProcessTrusted()
 
     var body: some View {
@@ -351,11 +354,60 @@ private struct DockTab: View {
                 Toggle("Show artist", isOn: $store.settings.dockShowArtist)
                 Toggle("Show playback controls", isOn: $store.settings.dockShowControls)
             }
+            VisualizerSection(visualizer: $store.settings.dockVisualizer, store: store, session: session, inlineSupported: true)
             WindowBehaviorSection(window: $store.settings.dock)
         }
         .formStyle(.grouped)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             preciseSize = AXIsProcessTrusted()
+        }
+    }
+}
+
+/// Per-widget visualizer options with a live preview. Colors and speed live in Appearance.
+private struct VisualizerSection: View {
+    @Binding var visualizer: VisualizerSettings
+    let store: SettingsStore
+    let session: MusicSessionManager
+    let inlineSupported: Bool
+
+    var body: some View {
+        Section("Visualizer") {
+            Toggle("Show visualizer", isOn: $visualizer.enabled)
+            if visualizer.enabled {
+                Picker("Style", selection: $visualizer.style) {
+                    ForEach(VisualizerStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                VisualizerView(style: visualizer.style, colors: store.settings.visualizerColors(artwork: session.artworkColor),
+                               activity: PlaybackActivity(session.current), speed: store.settings.visualizerSpeed)
+                    .frame(height: 28 * visualizer.size)
+                    .frame(maxWidth: 220 * visualizer.size)
+                    .frame(maxWidth: .infinity)
+                Picker("Placement", selection: $visualizer.placement) {
+                    if inlineSupported { Text("Beside the title").tag(VisualizerPlacement.inline) }
+                    Text("Along the bottom").tag(VisualizerPlacement.bottom)
+                    Text("Behind everything").tag(VisualizerPlacement.background)
+                }
+                if !inlineSupported && visualizer.placement == .inline {
+                    Text("This layout has no title line, so the visualizer runs along the bottom.").font(.caption).foregroundStyle(.secondary)
+                }
+                if visualizer.placement != .background {
+                    SliderRow(title: "Size", value: $visualizer.size, range: VisualizerSettings.sizeRange, step: 0.1,
+                              format: { String(format: "%.1f×", $0) })
+                }
+            }
+        }
+    }
+}
+
+private extension VisualizerStyle {
+    var title: String {
+        switch self {
+        case .bars: return "Bars"
+        case .waveform: return "Waveform"
+        case .dots: return "Dots"
+        case .lines: return "Lines"
         }
     }
 }
@@ -470,6 +522,22 @@ private struct AppearanceTab: View {
                 Text("Monospaced").tag(FontStyle.monospaced)
             }
             Toggle("Bold titles", isOn: $store.settings.boldTitles)
+            Section("Visualizer") {
+                Picker("Colors", selection: $store.settings.visualizerColor) {
+                    Text("Match album artwork").tag(VisualizerColor.artwork)
+                    Text("System accent color").tag(VisualizerColor.systemAccent)
+                    Text("Custom").tag(VisualizerColor.custom)
+                }
+                if store.settings.visualizerColor == .custom {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(nsColor: NSColor(hex: store.settings.visualizerHex) ?? .systemPink) },
+                        set: { store.settings.visualizerHex = NSColor($0).hexString }), supportsOpacity: false)
+                }
+                SliderRow(title: "Speed", value: $store.settings.visualizerSpeed, range: 0.25...2.5, step: 0.25,
+                          format: { String(format: "%.2g×", $0) })
+                Text("Shared by the Mini Player and Dock companion. The visualizer is a decorative animation that follows play, pause and stop; it doesn't listen to the audio.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { controlStyleOptions }
             Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { controlStyleOptions }
             Button("Restore All Default Settings", role: .destructive) { store.reset() }
