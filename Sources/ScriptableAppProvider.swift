@@ -8,12 +8,19 @@ struct ScriptableApp {
     let name: String
     /// Distributed notification the app posts on every playback change.
     let changeNotification: String
-    /// Returns `{state}` or `{state, id, name, artist, album, duration, position[, artwork url]}`.
+    /// Returns `{state}` or `{state, id, name, artist, album, duration, position, artwork url or "", shuffle,
+    /// repeat, volume[, favorite]}`. Each secondary value is read in its own `try` and left `""` if the app
+    /// doesn't answer, so a missing property disables one button instead of breaking playback.
     let stateScript: String
     /// Returns artwork bytes for the current track, if the app exposes them.
     let artworkScript: String?
     let durationInMilliseconds: Bool
     let commandScripts: [PlaybackCommand: String]
+    /// The modes the app can set, in Loop button order.
+    let repeatModes: [RepeatMode]
+    let secondaryScript: (SecondaryCommand) -> String?
+    /// A web link for a track ID, when the app's IDs map to one.
+    let link: (String?) -> URL?
 
     static let spotify = ScriptableApp(
         kind: .spotify, bundleID: "com.spotify.client", name: "Spotify",
@@ -23,11 +30,41 @@ struct ScriptableApp {
             set s to player state as string
             if s is "stopped" then return {s}
             set t to current track
-            return {s, id of t, name of t, artist of t, album of t, duration of t, player position, artwork url of t}
+            set extras to {"", "", ""}
+            try
+                set item 1 of extras to shuffling
+            end try
+            try
+                set item 2 of extras to repeating
+            end try
+            try
+                set item 3 of extras to sound volume
+            end try
+            return {s, id of t, name of t, artist of t, album of t, duration of t, player position, artwork url of t} & extras
         end tell
         """,
         artworkScript: nil, durationInMilliseconds: true,
-        commandScripts: commands(bundleID: "com.spotify.client"))
+        commandScripts: commands(bundleID: "com.spotify.client"),
+        // Spotify's `repeating` is on/off (repeat all); it has no repeat-one or like/favorite in its dictionary.
+        repeatModes: [.off, .all],
+        secondaryScript: { command in
+            let tell = "tell application id \"com.spotify.client\" to "
+            switch command {
+            case .setShuffle(let on): return tell + "set shuffling to \(on)"
+            case .setRepeat(let mode): return mode == .one ? nil : tell + "set repeating to \(mode == .all)"
+            case .setVolume(let value): return tell + "set sound volume to \(min(100, max(0, value)))"
+            case .setFavorite: return nil
+            }
+        },
+        link: spotifyLink)
+
+    /// `spotify:track:ID` (or episode/show/album) → `https://open.spotify.com/track/ID`. Local files and ads have no link.
+    static func spotifyLink(_ uri: String?) -> URL? {
+        let parts = (uri ?? "").split(separator: ":")
+        guard parts.count == 3, parts[0] == "spotify", ["track", "episode", "show", "album"].contains(parts[1]),
+              parts[2].allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return URL(string: "https://open.spotify.com/\(parts[1])/\(parts[2])")
+    }
 
     static let appleMusic = ScriptableApp(
         kind: .appleMusic, bundleID: "com.apple.Music", name: "Music",
@@ -36,12 +73,25 @@ struct ScriptableApp {
         tell application id "com.apple.Music"
             set s to player state as string
             if s is "stopped" then return {s}
+            set extras to {"", "", "", ""}
+            try
+                set item 1 of extras to shuffle enabled
+            end try
+            try
+                set item 2 of extras to (song repeat as string)
+            end try
+            try
+                set item 3 of extras to sound volume
+            end try
             try
                 set t to current track
-                return {s, persistent ID of t, name of t, artist of t, album of t, duration of t, player position}
+                try
+                    set item 4 of extras to favorited of t
+                end try
+                return {s, persistent ID of t, name of t, artist of t, album of t, duration of t, player position, ""} & extras
             on error
                 try
-                    return {s, "", current stream title, "", "", 0, player position}
+                    return {s, "", current stream title, "", "", 0, player position, ""} & extras
                 end try
             end try
             return {s}
@@ -55,7 +105,19 @@ struct ScriptableApp {
         end tell
         """,
         durationInMilliseconds: false,
-        commandScripts: commands(bundleID: "com.apple.Music"))
+        commandScripts: commands(bundleID: "com.apple.Music"),
+        repeatModes: [.off, .all, .one],
+        secondaryScript: { command in
+            let tell = "tell application id \"com.apple.Music\" to "
+            switch command {
+            case .setShuffle(let on): return tell + "set shuffle enabled to \(on)"
+            case .setRepeat(let mode): return tell + "set song repeat to \(mode.rawValue)"
+            case .setVolume(let value): return tell + "set sound volume to \(min(100, max(0, value)))"
+            case .setFavorite(let on): return tell + "set favorited of current track to \(on)"
+            }
+        },
+        // Music's dictionary has no store or share URL for a track; persistent IDs are library-local.
+        link: { _ in nil })
 
     private static func commands(bundleID: String) -> [PlaybackCommand: String] {
         let verbs: [PlaybackCommand: String] = [.togglePlayPause: "playpause", .play: "play", .pause: "pause",
@@ -125,12 +187,18 @@ final class ScriptableAppProvider: MusicProvider {
         queue.async { [weak self] in self?.poll() }
     }
 
-    func send(_ command: PlaybackCommand) {
-        guard let source = app.commandScripts[command] else { return }
+    func send(_ command: PlaybackCommand) { run(command: app.commandScripts[command]) }
+    func send(_ command: SecondaryCommand) { run(command: app.secondaryScript(command), settle: true) }
+
+    /// `settle`: Music applies shuffle and repeat changes a moment after the command returns, so the state is read
+    /// again shortly after; otherwise the button would show (and next cycle from) the old value.
+    private func run(command source: String?, settle: Bool = false) {
+        guard let source else { return }
         queue.async { [weak self] in
             guard let self, self.isRunning else { return }
             _ = self.run(source)
             self.poll()
+            if settle { self.queue.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.poll() } }
         }
     }
 
@@ -186,10 +254,37 @@ final class ScriptableAppProvider: MusicProvider {
             }
             key = artworkKey
         }
-        return PlaybackSnapshot(provider: app.kind, appBundleID: app.bundleID, appName: app.name, trackID: trackID,
-                                title: item(3)?.stringValue, artist: item(4)?.stringValue, album: item(5)?.stringValue,
-                                artworkKey: key, artworkURL: artworkURL, isPlaying: state == "playing",
-                                duration: duration, elapsed: item(7)?.doubleValue)
+        var snapshot = PlaybackSnapshot(provider: app.kind, appBundleID: app.bundleID, appName: app.name, trackID: trackID,
+                                        title: item(3)?.stringValue, artist: item(4)?.stringValue, album: item(5)?.stringValue,
+                                        artworkKey: key, artworkURL: artworkURL, isPlaying: state == "playing",
+                                        duration: duration, elapsed: item(7)?.doubleValue)
+        Self.readSecondary(list, app: app, into: &snapshot)
+        return snapshot
+    }
+
+    /// Items 9–12 of the state list: shuffle, repeat (a boolean for Spotify, off/one/all for Music), volume, favorite.
+    static func readSecondary(_ list: NSAppleEventDescriptor, app: ScriptableApp, into snapshot: inout PlaybackSnapshot) {
+        func item(_ i: Int) -> NSAppleEventDescriptor? { i <= list.numberOfItems ? list.atIndex(i) : nil }
+        func flag(_ d: NSAppleEventDescriptor?) -> Bool? {
+            switch d?.descriptorType {
+            case typeTrue: return true
+            case typeFalse: return false
+            case typeBoolean: return d?.booleanValue
+            default: return nil
+            }
+        }
+        snapshot.shuffle = flag(item(9))
+        if let on = flag(item(10)) {
+            snapshot.repeatMode = on ? .all : .off
+        } else {
+            snapshot.repeatMode = item(10)?.stringValue.flatMap(RepeatMode.init(rawValue:))
+        }
+        snapshot.repeatModes = snapshot.repeatMode == nil ? [] : app.repeatModes
+        if let volume = item(11), [typeSInt16, typeSInt32, typeSInt64].contains(volume.descriptorType) {
+            snapshot.volume = Int(volume.int32Value)
+        }
+        snapshot.favorite = flag(item(12))
+        snapshot.link = app.link(snapshot.trackID)
     }
 
     private func run(_ source: String) -> (descriptor: NSAppleEventDescriptor?, errorNumber: Int, errorMessage: String) {

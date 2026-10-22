@@ -182,7 +182,7 @@ struct MiniPlayerView: View {
                 .allowsHitTesting(false)
             if showsControls(s) {
                 TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
-                                  style: s.artworkControlStyle, plain: true)
+                                  style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer))
                     .padding(.horizontal, m.controls * 0.25)
                     .background(.regularMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark)
@@ -289,9 +289,20 @@ struct MiniPlayerView: View {
     private func controls(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {
         if s.controlsMode != .never {
             TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
-                              style: s.artworkControlStyle, plain: true)
+                              style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer),
+                              maxWidth: controlsBudget(s, m))
                 .opacity(showsControls(s) ? 1 : 0)
                 .allowsHitTesting(showsControls(s))
+        }
+    }
+
+    /// Beside the title (Horizontal, Slim) the controls may take a bit over half of what the artwork leaves, so
+    /// the title stays readable. Minimal is sized for the transport buttons alone. Stacked layouts give them the full width.
+    private func controlsBudget(_ s: Settings, _ m: MiniPlayerMetrics) -> CGFloat? {
+        switch s.miniLayout {
+        case .horizontal, .horizontalSlim: return (m.size.width - m.art - m.pad * 3) * 0.6
+        case .minimal: return MiniPlayerMetrics.controlsWidth(m.controls)
+        default: return nil
         }
     }
 
@@ -301,7 +312,8 @@ struct MiniPlayerView: View {
         ZStack {
             if showsControls(s) {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.black.opacity(0.18)).allowsHitTesting(false)
-                TransportControls(session: session, size: m.controls, accent: s.accentColor, style: s.artworkControlStyle)
+                TransportControls(session: session, size: m.controls, accent: s.accentColor, style: s.artworkControlStyle,
+                                  secondary: s.secondary(s.secondaryInMiniPlayer))
             }
             if ui.hovering, s.controlsMode != .never, let current = session.current {
                 VStack {

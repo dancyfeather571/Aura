@@ -28,6 +28,14 @@ enum PlaybackCommand: String, CaseIterable, Codable {
     case togglePlayPause, play, pause, next, previous
 }
 
+enum RepeatMode: String, Codable, CaseIterable { case off, all, one }
+
+/// Commands behind the optional secondary buttons. A snapshot supports one only if its source reported the matching
+/// state (see `PlaybackSnapshot.supports`).
+enum SecondaryCommand: Equatable {
+    case setShuffle(Bool), setRepeat(RepeatMode), setFavorite(Bool), setVolume(Int)
+}
+
 /// One provider's view of its playback session. Missing metadata stays `nil`; nothing is invented.
 struct PlaybackSnapshot: Equatable {
     var provider: ProviderKind
@@ -46,6 +54,16 @@ struct PlaybackSnapshot: Equatable {
     var elapsedAt: Date
     var commands: Set<PlaybackCommand>
     var updatedAt: Date
+    // Secondary state. `nil` means the source doesn't expose it, so the matching button is unavailable.
+    var shuffle: Bool?
+    var repeatMode: RepeatMode?
+    /// The modes the source can switch between, in the order the Loop button cycles them.
+    var repeatModes: [RepeatMode] = []
+    var favorite: Bool?
+    /// 0...100, the player's own volume.
+    var volume: Int?
+    /// A shareable web link the source itself identifies the track by.
+    var link: URL?
 
     init(provider: ProviderKind, appBundleID: String? = nil, appName: String, trackID: String? = nil,
          title: String?, artist: String?, album: String?, artworkKey: String? = nil, artworkURL: URL? = nil,
@@ -72,6 +90,21 @@ struct PlaybackSnapshot: Equatable {
     }
 
     var hasMetadata: Bool { title != nil || artist != nil }
+
+    func supports(_ command: SecondaryCommand) -> Bool {
+        switch command {
+        case .setShuffle: return shuffle != nil
+        case .setRepeat(let mode): return repeatMode != nil && repeatModes.contains(mode)
+        case .setFavorite: return favorite != nil
+        case .setVolume: return volume != nil
+        }
+    }
+
+    /// The repeat mode after the current one, for the Loop button.
+    var nextRepeatMode: RepeatMode? {
+        guard let repeatMode, let i = repeatModes.firstIndex(of: repeatMode) else { return repeatModes.first }
+        return repeatModes[(i + 1) % repeatModes.count]
+    }
 
     /// Extrapolated playback position at `date`, clamped to the duration.
     func position(at date: Date = Date()) -> TimeInterval? {

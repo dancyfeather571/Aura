@@ -10,6 +10,12 @@ protocol MusicProvider: AnyObject {
     func stop()
     func refresh()
     func send(_ command: PlaybackCommand)
+    func send(_ command: SecondaryCommand)
+}
+
+extension MusicProvider {
+    /// Sources without secondary controls (browsers and other system Now Playing apps).
+    func send(_ command: SecondaryCommand) {}
 }
 
 /// Owns the providers, picks the session to display, and routes transport commands to it.
@@ -87,6 +93,11 @@ final class MusicSessionManager {
         providers[current.provider]?.send(command)
     }
 
+    func send(_ command: SecondaryCommand) {
+        guard let current, current.supports(command) else { return }
+        providers[current.provider]?.send(command)
+    }
+
     var currentPosition: TimeInterval? { current?.position() }
 
     private func reselect() {
@@ -143,6 +154,10 @@ final class DemoProvider: MusicProvider {
     private var active = false
     private var elapsed: TimeInterval = 0
     private var elapsedAt = Date()
+    private var shuffle = false
+    private var repeatMode = RepeatMode.off
+    private var favorites: Set<Int> = []
+    private var volume = 70
 
     func start() {
         active = true
@@ -172,6 +187,17 @@ final class DemoProvider: MusicProvider {
         publish()
     }
 
+    func send(_ command: SecondaryCommand) {
+        guard active else { return }
+        switch command {
+        case .setShuffle(let on): shuffle = on
+        case .setRepeat(let mode): repeatMode = mode
+        case .setFavorite(let on): if on { favorites.insert(index) } else { favorites.remove(index) }
+        case .setVolume(let value): volume = min(100, max(0, value))
+        }
+        publish()
+    }
+
     private func publish() {
         let track = tracks[index]
         let key = "demo-\(index)"
@@ -181,9 +207,16 @@ final class DemoProvider: MusicProvider {
         if playing { elapsed += Date().timeIntervalSince(elapsedAt) }
         elapsedAt = Date()
         elapsed = elapsed.truncatingRemainder(dividingBy: 200)
-        onUpdate?(PlaybackSnapshot(provider: .demo, appName: "Demo", trackID: key, title: track.title, artist: track.artist,
-                                   album: track.album, artworkKey: key, isPlaying: playing, duration: 200, elapsed: elapsed,
-                                   elapsedAt: elapsedAt))
+        var snapshot = PlaybackSnapshot(provider: .demo, appName: "Demo", trackID: key, title: track.title, artist: track.artist,
+                                        album: track.album, artworkKey: key, isPlaying: playing, duration: 200, elapsed: elapsed,
+                                        elapsedAt: elapsedAt)
+        // Generated tracks have no real link, so Link stays unavailable here too.
+        snapshot.shuffle = shuffle
+        snapshot.repeatMode = repeatMode
+        snapshot.repeatModes = RepeatMode.allCases
+        snapshot.favorite = favorites.contains(index)
+        snapshot.volume = volume
+        onUpdate?(snapshot)
     }
 
     private static func artwork(colors: [NSColor]) -> Data? {

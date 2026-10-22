@@ -18,6 +18,64 @@ enum VisualizerStyle: String, Codable, CaseIterable { case bars, waveform, dots,
 /// `inline` sits beside the title; `bottom` is a strip along the widget's bottom edge; `background` fills it, faintly.
 enum VisualizerPlacement: String, Codable, CaseIterable { case inline, bottom, background }
 enum VisualizerColor: String, Codable, CaseIterable { case artwork, systemAccent, custom }
+enum SecondaryAction: String, Codable, CaseIterable, Identifiable {
+    case shuffle, loop, favorite, volume, link
+    var id: String { rawValue }
+}
+
+/// Optional buttons either side of Previous / Play-Pause / Next. Each action appears once: the editor moves an
+/// action rather than copying it, and there's no use for two identical buttons.
+struct SecondaryButtons: Codable, Equatable, Hashable {
+    var left: [SecondaryAction] = []
+    var right: [SecondaryAction] = []
+
+    static let maxPerSide = 5
+
+    var isEmpty: Bool { left.isEmpty && right.isEmpty }
+    var placed: [SecondaryAction] { left + right }
+
+    /// Drops repeats (left wins) and anything past five a side, whatever was stored.
+    var normalized: SecondaryButtons {
+        var seen = Set<SecondaryAction>()
+        let l = left.filter { seen.insert($0).inserted }.prefix(Self.maxPerSide)
+        let r = right.filter { seen.insert($0).inserted }.prefix(Self.maxPerSide)
+        return SecondaryButtons(left: Array(l), right: Array(r))
+    }
+
+    /// Fallbacks for narrow layouts, widest first: the fuller side loses its outermost button until none are left.
+    var variants: [SecondaryButtons] {
+        var current = self, result = [self]
+        while !current.isEmpty {
+            if current.right.count >= current.left.count { current.right.removeLast() } else { current.left.removeFirst() }
+            result.append(current)
+        }
+        return result
+    }
+
+    // MARK: Editing. Order runs left to right through the transport buttons, which sit between the sides.
+
+    mutating func add(_ action: SecondaryAction, left toLeft: Bool) {
+        guard !placed.contains(action) else { return }
+        if toLeft, left.count < Self.maxPerSide { left.insert(action, at: 0) }
+        if !toLeft, right.count < Self.maxPerSide { right.append(action) }
+    }
+
+    mutating func remove(_ action: SecondaryAction) {
+        left.removeAll { $0 == action }
+        right.removeAll { $0 == action }
+    }
+
+    /// One step left (-1) or right (+1); stepping past the transport buttons moves to the other side.
+    func moved(_ action: SecondaryAction, by step: Int) -> SecondaryButtons? {
+        var slots: [SecondaryAction?] = left + [nil] + right
+        guard let i = slots.firstIndex(of: action), slots.indices.contains(i + step) else { return nil }
+        slots.swapAt(i, i + step)
+        let split = slots.firstIndex(of: nil)!
+        let result = SecondaryButtons(left: slots[..<split].compactMap { $0 }, right: slots[(split + 1)...].compactMap { $0 })
+        return result.left.count <= Self.maxPerSide && result.right.count <= Self.maxPerSide ? result : nil
+    }
+}
+
 enum MenuPlayerLayout: String, Codable, CaseIterable { case compact, expanded }
 enum TextTruncation: String, Codable, CaseIterable { case end, middle, start }
 
@@ -123,6 +181,12 @@ struct Settings: Codable, Equatable {
     var menuBarColor = VisualizerColor.artwork
     var menuBarHex = "#FF5E7E"
 
+    // Secondary playback buttons (shuffle, loop, favorite, volume, link), shared by the surfaces that opt in.
+    var secondaryEnabled = false
+    var secondaryButtons = SecondaryButtons(left: [.shuffle], right: [.loop, .favorite])
+    var secondaryInMiniPlayer = true
+    var secondaryInDock = true
+
     // Appearance
     var theme = Theme.dark
     var accentHex = "#8E7CFF"
@@ -144,6 +208,11 @@ struct Settings: Codable, Equatable {
     static let menuControlsSizeRange = 14.0...22.0
     static let menuControlsSpacingRange = 0.0...12.0
     static let menuPlayerWidthRange = 80.0...400.0
+
+    /// The buttons a surface shows: none unless the feature and that surface are both on.
+    func secondary(_ surface: Bool) -> SecondaryButtons {
+        secondaryEnabled && surface ? secondaryButtons.normalized : SecondaryButtons()
+    }
 
     /// Decodes stored settings on top of the defaults, so keys added in later versions keep their default values.
     static func decode(_ data: Data) -> Settings {

@@ -14,7 +14,7 @@ struct SettingsView: View {
             DockTab(store: store, session: session).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             MenuBarTab(store: store, session: session).tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
-            AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
+            AppearanceTab(store: store, session: session).tabItem { Label("Appearance", systemImage: "paintpalette") }
             DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
         }
         .frame(width: 560, height: 560)
@@ -499,6 +499,7 @@ private extension DockTileStyle {
 
 private struct AppearanceTab: View {
     @Bindable var store: SettingsStore
+    let session: MusicSessionManager
 
     var body: some View {
         Form {
@@ -549,6 +550,7 @@ private struct AppearanceTab: View {
             Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { ControlStyle.options }
             Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { ControlStyle.options }
             Picker("Menu bar buttons", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+            SecondaryButtonsSection(store: store, session: session)
             Button("Restore All Default Settings", role: .destructive) { store.reset() }
         }
         .formStyle(.grouped)
@@ -634,6 +636,86 @@ private struct MenuBarTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Editor for the secondary buttons: a live preview, the order row (left side, the transport buttons, right side),
+/// and the actions not placed yet.
+private struct SecondaryButtonsSection: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        let buttons = s.secondaryButtons.normalized
+        Section("Secondary buttons") {
+            Toggle("Show secondary buttons", isOn: $store.settings.secondaryEnabled)
+            if s.secondaryEnabled {
+                TransportControls(session: session, size: 30, accent: s.accentColor, spacing: 6, style: s.artworkControlStyle,
+                                  plain: true, secondary: buttons)
+                    .padding(.vertical, 6).padding(.horizontal, 12)
+                    .background(.quaternary, in: Capsule())
+                    .frame(maxWidth: .infinity)
+                LabeledContent("Order") {
+                    HStack(spacing: 4) {
+                        ForEach(buttons.left) { chip($0, buttons) }
+                        Image(systemName: "playpause.fill").font(.caption).foregroundStyle(.secondary)
+                            .frame(width: 34, height: 44).help("Previous, Play/Pause and Next")
+                        ForEach(buttons.right) { chip($0, buttons) }
+                    }
+                }
+                let unused = SecondaryAction.allCases.filter { !buttons.placed.contains($0) }
+                if !unused.isEmpty {
+                    LabeledContent("Add") {
+                        HStack(spacing: 6) {
+                            ForEach(unused) { action in
+                                HStack(spacing: 2) {
+                                    arrow("chevron.left", "Add \(action.title) on the left", enabled: buttons.left.count < SecondaryButtons.maxPerSide) {
+                                        store.settings.secondaryButtons.add(action, left: true)
+                                    }
+                                    Image(systemName: action.symbol(nil, style: .minimal)).help(action.title)
+                                    arrow("chevron.right", "Add \(action.title) on the right", enabled: buttons.right.count < SecondaryButtons.maxPerSide) {
+                                        store.settings.secondaryButtons.add(action, left: false)
+                                    }
+                                }
+                                .padding(4)
+                                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.3)))
+                            }
+                        }
+                    }
+                }
+                Toggle("In the Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
+                Toggle("In the Dock companion", isOn: $store.settings.secondaryInDock)
+                Text("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. When a layout is too narrow, the outermost buttons are left out.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// A placed button: its icon, arrows to move it (across the transport buttons too), and remove.
+    private func chip(_ action: SecondaryAction, _ buttons: SecondaryButtons) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: action.symbol(nil, style: .minimal)).frame(height: 18).help(action.title)
+            HStack(spacing: 0) {
+                arrow("chevron.left", "Move left", enabled: buttons.moved(action, by: -1) != nil) { move(action, -1) }
+                arrow("xmark", "Remove \(action.title)", enabled: true) { store.settings.secondaryButtons.remove(action) }
+                arrow("chevron.right", "Move right", enabled: buttons.moved(action, by: 1) != nil) { move(action, 1) }
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.12)))
+    }
+
+    private func move(_ action: SecondaryAction, _ step: Int) {
+        if let moved = store.settings.secondaryButtons.normalized.moved(action, by: step) { store.settings.secondaryButtons = moved }
+    }
+
+    private func arrow(_ symbol: String, _ help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).frame(width: 14, height: 16) }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.3)
+            .help(help)
     }
 }
 

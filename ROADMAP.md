@@ -9,7 +9,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 | 2 | Mini Player: rename (UI only; settings keys unchanged), 11 layouts, 6 backgrounds, live preview | **Done** |
 | 3 | Shared visualizer: bars, waveform, dots, lines; Mini Player and Dock companion; artwork/system/custom colors | **Done** |
 | 4 | Menu bar: Controls mode and Player mode (independent or combined), visualizer, own colors | **Done** |
-| 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback | Next |
+| 4.5 | Secondary buttons: Shuffle, Loop (off/all/one), Favorite, Volume, Copy Song Link; up to 5 a side, editor + preview | **Done** |
+| 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback; reuse `TransportControls(secondary:)` | Next |
 | 6 | Song notifications (standard or notch-style), then lyrics | |
 | 7 | Real audio-reactive visualizer (only if enabled; investigate first) | |
 
@@ -23,11 +24,29 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   freezes when paused. The first version used a 30 fps SwiftUI `Canvas` and cost 12%. Real audio would add a
   `VisualizerSource` case that pushes live levels onto the same layers.
 
+- `TransportControls(secondary:maxWidth:)` adds the optional secondary buttons (`SecondaryButtons`, edited in
+  Appearance) to any surface; the Mini Player and Dock companion use it, and the notch should too. Narrow rows fall
+  back through `SecondaryButtons.variants` (the fuller side loses its outermost button first). Beside flexible
+  content, pass `maxWidth`, since a stack would otherwise give the controls only an even share. The menu bar keeps
+  its fixed three buttons because its click mapping depends on that layout.
 - `MenuBarController` adds the Controls and Player status items beside the Auralis icon, which is untouched. Their
   SwiftUI views reuse `TransportControls` (`compact`: equal buttons, larger glyphs), `InlineVisualizer`, `ControlStyle`
   and the visualizer palette (`Settings.palette`, with the menu bar's own color choice).
 
 ## Platform findings
+
+- **Secondary playback support.** Buttons are enabled only from state a source actually reports
+  (`PlaybackSnapshot.shuffle`, `repeatMode`, `favorite`, `volume`, `link`; `nil` = unsupported):
+
+  | | Shuffle | Loop | Favorite | Volume | Link |
+  |---|---|---|---|---|---|
+  | Music (AppleScript, checked live) | ✓ | off / all / one | ✓ (`favorited`) | ✓ (Music's own) | no store/share URL exposed |
+  | Spotify (AppleScript dictionary; not installed on this Mac, untested live) | ✓ | off / all (no repeat-one) | no like/save in dictionary | ✓ | `spotify:track:ID` → open.spotify.com |
+  | Browsers & system Now Playing | – | – | – | – | – |
+
+  Music applies shuffle and repeat changes a moment after the command returns, so the provider reads state again
+  0.6 s later. MediaRemote has shuffle/repeat/like commands, but browser Media Sessions don't publish those states or a
+  page URL, so nothing is offered rather than sending commands blind. Demo mode supports everything except Link.
 
 - **Menu bar clicks.** On this macOS, a status item window receives every click located at the window's center, and
   `NSStatusBarButton` takes clicks without hit-testing its subviews. Hover tracking does get real positions. So the

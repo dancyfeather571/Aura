@@ -221,13 +221,41 @@ struct TransportControls: View {
     /// Equal-size buttons with larger glyphs, for the menu bar.
     var compact = false
 
+    /// Optional buttons either side. Where the row doesn't fit, the outermost ones are left out.
+    var secondary = SecondaryButtons()
+    /// Width the controls may take beside flexible content such as a title; without it they fit whatever width
+    /// they're offered (overlays). A stack would otherwise give them only an even share.
+    var maxWidth: CGFloat? = nil
+
+    /// Every button has a fixed diameter, so a row's width is known exactly.
+    func width(_ secondary: SecondaryButtons) -> CGFloat {
+        let n = CGFloat(secondary.placed.count)
+        let transport = size * (compact ? 3 : 0.8 + 1.15 + 0.8)
+        return transport + n * size * (compact ? 1 : 0.8) + (n + 2) * (spacing ?? size * 0.35)
+    }
+
     var body: some View {
+        if secondary.isEmpty {
+            row(secondary)
+        } else if let maxWidth {
+            row(secondary.variants.first { width($0) <= maxWidth } ?? SecondaryButtons())
+        } else {
+            ViewThatFits(in: .horizontal) {
+                ForEach(secondary.variants, id: \.self) { row($0) }
+            }
+        }
+    }
+
+    private func row(_ secondary: SecondaryButtons) -> some View {
         let commands = session.current?.commands ?? []
         let playing = session.current?.isPlaying ?? false
-        HStack(spacing: spacing ?? size * 0.35) {
+        let side = size * (compact ? 1 : 0.8)
+        return HStack(spacing: spacing ?? size * 0.35) {
+            ForEach(secondary.left) { SecondaryButton(action: $0, session: session, diameter: side, accent: accent, plain: plain, style: style) }
             button("backward", .previous, enabled: commands.contains(.previous), scale: compact ? 1 : 0.8)
             button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: compact ? 1 : 1.15, prominent: true)
             button("forward", .next, enabled: commands.contains(.next), scale: compact ? 1 : 0.8)
+            ForEach(secondary.right) { SecondaryButton(action: $0, session: session, diameter: side, accent: accent, plain: plain, style: style) }
         }
     }
 
@@ -276,6 +304,143 @@ private struct ControlButton: View {
         // The prominent button is tinted with the accent rather than sitting on an accent disc.
         if let accent { return AnyShapeStyle(accent) }
         return plain ? AnyShapeStyle(.primary) : AnyShapeStyle(.white)
+    }
+}
+
+extension SecondaryAction {
+    var title: String {
+        switch self {
+        case .shuffle: return "Shuffle"
+        case .loop: return "Loop"
+        case .favorite: return "Favorite"
+        case .volume: return "Volume"
+        case .link: return "Copy Song Link"
+        }
+    }
+
+    /// Whether the current source reports this state; unsupported buttons are disabled, never simulated.
+    func isSupported(_ snapshot: PlaybackSnapshot?) -> Bool {
+        switch self {
+        case .shuffle: return snapshot?.shuffle != nil
+        case .loop: return snapshot?.repeatMode != nil && snapshot?.nextRepeatMode != nil
+        case .favorite: return snapshot?.favorite != nil
+        case .volume: return snapshot?.volume != nil
+        case .link: return snapshot?.link != nil
+        }
+    }
+
+    /// On states are tinted: shuffle on, any repeat, favorited.
+    func isActive(_ snapshot: PlaybackSnapshot?) -> Bool {
+        switch self {
+        case .shuffle: return snapshot?.shuffle == true
+        case .loop: return (snapshot?.repeatMode ?? .off) != .off
+        case .favorite: return snapshot?.favorite == true
+        case .volume, .link: return false
+        }
+    }
+
+    func symbol(_ snapshot: PlaybackSnapshot?, style: ControlStyle, copied: Bool = false) -> String {
+        let base: String
+        switch self {
+        case .shuffle: base = "shuffle"
+        case .loop: base = snapshot?.repeatMode == .one ? "repeat.1" : "repeat"
+        case .favorite: base = "heart"
+        case .volume: base = snapshot?.volume == 0 ? "speaker.slash" : "speaker.wave.2"
+        case .link: base = copied ? "checkmark" : "link"
+        }
+        let filledHeart = self == .favorite && isActive(snapshot)
+        switch style {
+        case .rounded: return filledHeart ? "heart.circle.fill" : "\(base).circle"
+        case .filled: return "\(base).circle.fill"
+        case .minimal: return filledHeart ? "heart.fill" : base
+        // Not every symbol has a .fill form (shuffle, repeat, link); those keep the outline.
+        case .standard, .bold: return NSImage(systemSymbolName: "\(base).fill", accessibilityDescription: nil) != nil ? "\(base).fill" : base
+        }
+    }
+
+    func help(_ snapshot: PlaybackSnapshot?) -> String {
+        guard let snapshot else { return title }
+        guard isSupported(snapshot) else { return "\(title): not available in \(snapshot.appName)" }
+        switch self {
+        case .shuffle: return snapshot.shuffle == true ? "Shuffle: on" : "Shuffle: off"
+        case .loop: return "Loop: \(snapshot.repeatMode == .one ? "one" : snapshot.repeatMode == .all ? "all" : "off")"
+        case .favorite: return snapshot.favorite == true ? "Remove from Favorites" : "Favorite"
+        case .volume: return "Volume: \(snapshot.volume ?? 0)%"
+        case .link: return "Copy Song Link"
+        }
+    }
+}
+
+private struct SecondaryButton: View {
+    let action: SecondaryAction
+    let session: MusicSessionManager
+    let diameter: CGFloat
+    let accent: Color?
+    let plain: Bool
+    let style: ControlStyle
+    @State private var showVolume = false
+    @State private var copied = false
+
+    var body: some View {
+        let current = session.current
+        let supported = action.isSupported(current)
+        let on = action.isActive(current) || copied
+        ControlButton(symbol: action.symbol(current, style: style, copied: copied), diameter: diameter,
+                      accent: nil, plain: plain, style: style, glyphBoost: 0.85, action: perform)
+            // On states get an accent-tinted disc and keep the glyph's normal color: a tinted glyph alone would
+            // vanish with the Graphite (gray) accent.
+            .background(Circle().fill((accent ?? .accentColor).opacity(on ? 0.45 : 0)))
+            .disabled(!supported)
+            .opacity(supported ? 1 : 0.35)
+            .help(action.help(current))
+            .popover(isPresented: $showVolume, arrowEdge: .bottom) { VolumePopover(session: session) }
+    }
+
+    private func perform() {
+        guard let current = session.current else { return }
+        switch action {
+        case .shuffle: session.send(.setShuffle(current.shuffle != true))
+        case .loop: if let mode = current.nextRepeatMode { session.send(.setRepeat(mode)) }
+        case .favorite: session.send(.setFavorite(current.favorite != true))
+        case .volume: showVolume = true
+        case .link:
+            guard let link = current.link else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link.absoluteString, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+        }
+    }
+}
+
+/// Compact volume slider for the player's own volume.
+private struct VolumePopover: View {
+    let session: MusicSessionManager
+    @State private var value: Double
+    @State private var sendPending = false
+
+    init(session: MusicSessionManager) {
+        self.session = session
+        _value = State(initialValue: Double(session.current?.volume ?? 0))
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+            Slider(value: $value, in: 0...100).frame(width: 140)
+            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+            Text("\(Int(value.rounded()))").monospacedDigit().foregroundStyle(.secondary).frame(width: 26, alignment: .trailing)
+        }
+        .padding(10)
+        .onChange(of: value) { _, _ in
+            // At most ten updates a second while dragging; each one is an Apple Event round trip.
+            guard !sendPending else { return }
+            sendPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                sendPending = false
+                session.send(.setVolume(Int(value.rounded())))
+            }
+        }
     }
 }
 
@@ -332,7 +497,7 @@ struct ArtworkWidgetView: View {
                     ZStack {
                         Color.black.opacity(0.18).allowsHitTesting(false)
                         TransportControls(session: session, size: min(max(side * 0.16, 26), 64), accent: s.accentColor,
-                                          style: s.artworkControlStyle)
+                                          style: s.artworkControlStyle, secondary: s.secondary(s.secondaryInMiniPlayer))
                     }
                     .transition(.opacity)
                 }
@@ -479,7 +644,8 @@ struct DockWidgetView: View {
             }
             if s.dockShowControls, current != nil {
                 TransportControls(session: session, size: min(max(height * 0.56, 22), 44), accent: s.accentColor,
-                                  spacing: 2, style: s.dockControlStyle, plain: true)
+                                  spacing: 2, style: s.dockControlStyle, plain: true,
+                                  secondary: s.secondary(s.secondaryInDock), maxWidth: (s.dockWidth - height) * 0.55)
             }
         }
         .padding(.horizontal, pad + 2)
