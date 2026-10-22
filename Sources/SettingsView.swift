@@ -10,7 +10,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralTab(store: store, shortcuts: shortcuts).tabItem { Label("General", systemImage: "gearshape") }
-            ArtworkTab(store: store).tabItem { Label("Artwork Widget", systemImage: "photo") }
+            ArtworkTab(store: store, session: session).tabItem { Label("Mini Player", systemImage: "play.square") }
             DockTab(store: store).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
             DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
             AppearanceTab(store: store).tabItem { Label("Appearance", systemImage: "paintpalette") }
@@ -155,20 +155,55 @@ private struct ShortcutRecorder: View {
 
 private struct ArtworkTab: View {
     @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    @State private var previewUI = WidgetUIState()
 
     var body: some View {
+        let layout = store.settings.miniLayout
         Form {
             Section {
-                Toggle("Show artwork widget", isOn: $store.settings.artwork.enabled)
+                Toggle("Show Mini Player", isOn: $store.settings.artwork.enabled)
+                preview
+            }
+            Section("Layout") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
+                    ForEach(MiniPlayerLayout.allCases, id: \.self) { option in
+                        LayoutTile(layout: option, selected: layout == option) { store.settings.miniLayout = option }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section("Style") {
                 SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
-                SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
+                if layout.usesCornerRadius {
+                    SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
+                }
+                if layout.hasBackground {
+                    Picker("Background", selection: $store.settings.miniBackground) {
+                        ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+                if layout.spins {
+                    Text("Spins while music plays and stops when it pauses. Speed follows Appearance › Animation speed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Content") {
-                Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
-                Picker("Title and artist", selection: $store.settings.textPlacement) {
-                    Text("Over the artwork").tag(TextPlacement.overlay)
-                    Text("Below the artwork").tag(TextPlacement.below)
-                    Text("Hidden").tag(TextPlacement.hidden)
+                if layout == .square {
+                    Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
+                    Picker("Title and artist", selection: $store.settings.textPlacement) {
+                        Text("Over the artwork").tag(TextPlacement.overlay)
+                        Text("Below the artwork").tag(TextPlacement.below)
+                        Text("Hidden").tag(TextPlacement.hidden)
+                    }
+                } else if layout.hasOptionalText {
+                    Toggle("Show title and artist", isOn: Binding(
+                        get: { store.settings.textPlacement != .hidden },
+                        // Square's own choice (over or below) is kept unless the text is turned back on from hidden.
+                        set: { store.settings.textPlacement = $0 ? (store.settings.textPlacement == .hidden ? .below : store.settings.textPlacement) : .hidden }))
+                }
+                if layout.hasProgress {
+                    Toggle("Show progress", isOn: $store.settings.miniShowProgress)
                 }
                 Picker("Playback controls", selection: $store.settings.controlsMode) {
                     Text("Show on hover").tag(ControlsMode.hover)
@@ -185,6 +220,87 @@ private struct ArtworkTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// The real Mini Player view, scaled down to fit.
+    private var preview: some View {
+        let size = MiniPlayerMetrics(store.settings).size
+        let margin: CGFloat = 16
+        let scale = min(1, 300 / (size.width + margin * 2), 210 / (size.height + margin * 2))
+        return MiniPlayerView(session: session, store: store, ui: previewUI, actions: WidgetActions(), margin: margin)
+            .frame(width: size.width + margin * 2, height: size.height + margin * 2)
+            .scaleEffect(scale)
+            .frame(width: (size.width + margin * 2) * scale, height: (size.height + margin * 2) * scale)
+            .allowsHitTesting(false)
+            .frame(maxWidth: .infinity)
+    }
+
+    private struct LayoutTile: View {
+        let layout: MiniPlayerLayout
+        let selected: Bool
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 4) {
+                    Image(systemName: layout.symbol).font(.system(size: 20)).frame(height: 26)
+                    Text(layout.title).font(.caption).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.15) : .clear))
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.25)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private extension MiniPlayerLayout {
+    var title: String {
+        switch self {
+        case .square: return "Square"
+        case .rounded: return "Rounded"
+        case .cd: return "CD"
+        case .spinningCD: return "Spinning CD"
+        case .vinyl: return "Vinyl"
+        case .spinningVinyl: return "Spinning Vinyl"
+        case .horizontal: return "Horizontal"
+        case .horizontalSlim: return "Slim"
+        case .vertical: return "Vertical"
+        case .minimal: return "Minimal"
+        case .simple: return "Simple"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .square: return "square.fill"
+        case .rounded: return "app.fill"
+        case .cd: return "opticaldisc"
+        case .spinningCD: return "opticaldisc.fill"
+        case .vinyl: return "record.circle"
+        case .spinningVinyl: return "record.circle.fill"
+        case .horizontal: return "rectangle.lefthalf.inset.filled"
+        case .horizontalSlim: return "capsule"
+        case .vertical: return "rectangle.portrait.topthird.inset.filled"
+        case .minimal: return "play.circle"
+        case .simple: return "textformat"
+        }
+    }
+}
+
+private extension MiniPlayerBackground {
+    var title: String {
+        switch self {
+        case .artwork: return "Album Artwork"
+        case .frosted: return "Frosted Glass"
+        case .liquidGlass: return "Liquid Glass"
+        case .gradientBlur: return "Gradient Blur"
+        case .solid: return "Solid"
+        case .transparent: return "Transparent"
+        }
     }
 }
 
@@ -354,7 +470,7 @@ private struct AppearanceTab: View {
                 Text("Monospaced").tag(FontStyle.monospaced)
             }
             Toggle("Bold titles", isOn: $store.settings.boldTitles)
-            Picker("Artwork widget buttons", selection: $store.settings.artworkControlStyle) { controlStyleOptions }
+            Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { controlStyleOptions }
             Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { controlStyleOptions }
             Button("Restore All Default Settings", role: .destructive) { store.reset() }
         }

@@ -10,6 +10,10 @@ enum BackgroundStyle: String, Codable, CaseIterable { case glass, material, soli
 enum Theme: String, Codable, CaseIterable { case system, light, dark }
 enum FontStyle: String, Codable, CaseIterable { case standard, rounded, serif, monospaced }
 enum ControlStyle: String, Codable, CaseIterable { case standard, minimal, bold, rounded, filled }
+enum MiniPlayerLayout: String, Codable, CaseIterable {
+    case square, rounded, cd, spinningCD, vinyl, spinningVinyl, horizontal, horizontalSlim, vertical, minimal, simple
+}
+enum MiniPlayerBackground: String, Codable, CaseIterable { case artwork, frosted, liquidGlass, gradientBlur, solid, transparent }
 enum DockTileStyle: String, Codable, CaseIterable {
     case appIcon, square, cd, vinyl, jewelCase, polaroid
     var isDisc: Bool { self == .cd || self == .vinyl }
@@ -47,7 +51,11 @@ struct Settings: Codable, Equatable {
     var shortcutEnabled = true
     var demoMode = false
 
-    // Artwork widget
+    // Mini Player (keys keep the original "artwork" names so saved settings carry over)
+    /// Square is the original artwork widget, unchanged.
+    var miniLayout = MiniPlayerLayout.square
+    var miniBackground = MiniPlayerBackground.frosted
+    var miniShowProgress = true
     var artwork = WidgetWindowSettings()
     var artworkSize = 240.0
     var artworkShowImage = true

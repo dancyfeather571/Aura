@@ -24,7 +24,8 @@ struct Typography {
     var title: Font { .system(size: titleSize, weight: titleWeight, design: design) }
     var artist: Font { .system(size: artistSize, weight: .regular, design: design) }
     static let belowSpacing: CGFloat = 8
-    var belowHeight: CGFloat { Self.belowSpacing + (titleSize + artistSize) * 1.3 + 2 }
+    var textHeight: CGFloat { (titleSize + artistSize) * 1.3 }
+    var belowHeight: CGFloat { Self.belowSpacing + textHeight + 2 }
 }
 
 extension Settings {
@@ -294,7 +295,7 @@ struct ProgressLine: View {
     }
 }
 
-// MARK: - Artwork widget
+// MARK: - Mini Player: Square layout (the original artwork widget)
 
 struct ArtworkWidgetView: View {
     let session: MusicSessionManager
@@ -454,7 +455,7 @@ struct DockWidgetView: View {
 
         HStack(spacing: pad) {
             if s.dockShowArtwork {
-                // Square like the artwork widget, with its corner rounding scaled down, not the companion's pill shape.
+                // Square like the Mini Player, with its corner rounding scaled down, not the companion's pill shape.
                 let side = height - pad * 2
                 thumbnail(size: side, radius: side * min(s.artwork.cornerRadius, s.artworkSize / 2) / s.artworkSize)
                     .allowsHitTesting(false)

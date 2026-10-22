@@ -6,9 +6,7 @@ import QuartzCore
 enum DockTileRenderer {
     static func render(_ style: DockTileStyle, artwork: CGImage?, angle: CGFloat = 0, pixels: Int) -> CGImage? {
         guard style != .appIcon, let ctx = bitmap(pixels) else { return nil }
-        let s = CGFloat(pixels)
-        // macOS icon grid: the icon body is 824 of 1024 units, centered, leaving room for the shadow.
-        let body = CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 100 / 1024, dy: s * 100 / 1024)
+        let body = iconBody(pixels)
         switch style {
         case .appIcon: break
         case .square: square(ctx, body, artwork)
@@ -17,6 +15,19 @@ enum DockTileRenderer {
         case .polaroid: polaroid(ctx, body, artwork)
         }
         return ctx.makeImage()
+    }
+
+    /// The disc split for Core Animation: only `print` turns (about its center), `under` and `over` stay put.
+    static func discParts(_ style: DockTileStyle, artwork: CGImage?, pixels: Int) -> (under: CGImage, print: CGImage, over: CGImage?)? {
+        guard style.isDisc, let ctx = bitmap(pixels), let layers = discLayers(style, iconBody(pixels), pixels: pixels) else { return nil }
+        clipped(ctx, layers.print, evenOdd: true) { fill(ctx, artwork, layers.printRect) }
+        return ctx.makeImage().map { (layers.under, $0, layers.over) }
+    }
+
+    /// macOS icon grid: the icon body is 824 of 1024 units, centered, leaving room for the shadow.
+    private static func iconBody(_ pixels: Int) -> CGRect {
+        let s = CGFloat(pixels)
+        return CGRect(x: 0, y: 0, width: s, height: s).insetBy(dx: s * 100 / 1024, dy: s * 100 / 1024)
     }
 
     private static func bitmap(_ pixels: Int) -> CGContext? {
@@ -39,21 +50,38 @@ enum DockTileRenderer {
 
     /// Everything on a disc that doesn't turn (shadow, grooves, hub, light sheen), drawn once per style and size,
     /// so an animation frame is two image draws around one rotated artwork draw.
-    private struct DiscLayers {
+    private final class DiscLayers {
         let under: CGImage
         let over: CGImage?
         /// The printed area (CD) or label (vinyl) the rotating artwork is clipped to, even-odd.
         let print: CGPath
         let printRect: CGRect
+
+        init(under: CGImage, over: CGImage?, print: CGPath, printRect: CGRect) {
+            self.under = under
+            self.over = over
+            self.print = print
+            self.printRect = printRect
+        }
     }
 
-    /// Main thread only, like all Dock tile drawing.
-    private static var discLayers: [String: DiscLayers] = [:]
+    /// Bounded: resizing the Mini Player passes through many sizes.
+    private static let layerCache: NSCache<NSString, DiscLayers> = {
+        let cache = NSCache<NSString, DiscLayers>()
+        cache.countLimit = 6
+        return cache
+    }()
+
+    private static func discLayers(_ style: DockTileStyle, _ body: CGRect, pixels: Int) -> DiscLayers? {
+        let key = "\(style.rawValue)@\(pixels)" as NSString
+        if let hit = layerCache.object(forKey: key) { return hit }
+        let layers = makeDiscLayers(style, body, pixels: pixels)
+        if let layers { layerCache.setObject(layers, forKey: key) }
+        return layers
+    }
 
     private static func disc(_ ctx: CGContext, _ style: DockTileStyle, _ body: CGRect, _ art: CGImage?, _ angle: CGFloat, pixels: Int) {
-        let key = "\(style.rawValue)@\(pixels)"
-        guard let layers = discLayers[key] ?? makeDiscLayers(style, body, pixels: pixels) else { return }
-        discLayers[key] = layers
+        guard let layers = discLayers(style, body, pixels: pixels) else { return }
         let full = CGRect(x: 0, y: 0, width: pixels, height: pixels)
         ctx.draw(layers.under, in: full)
         clipped(ctx, layers.print, evenOdd: true) {

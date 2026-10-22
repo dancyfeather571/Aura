@@ -148,7 +148,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         addPlaybackItems(to: menu)
         menu.addItem(.separator())
         let s = settings.settings
-        menu.addItem(ClosureMenuItem("Show Artwork Widget", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })
+        menu.addItem(ClosureMenuItem("Show Mini Player", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Dock Companion", checked: s.dock.enabled) { [weak self] in self?.settings.settings.dock.enabled.toggle() })
         if s.artwork.clickThrough || s.dock.clickThrough {
             menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in

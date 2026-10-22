@@ -2,7 +2,7 @@
 
 A native macOS (Swift, SwiftUI, AppKit) menu bar utility with two music widgets inspired by Seelen UI:
 
-- **Artwork widget**: a floating, resizable album cover with title/artist and hover playback controls.
+- **Mini Player** (formerly the artwork widget): a floating, resizable player in 11 layouts, from the original album cover to spinning discs and compact bars.
 - **Dock companion**: a compact `[Art] [Title / Artist] [⏮ ⏯ ⏭]` bar that places itself next to the Dock.
 
 No Electron, no web views, no third-party dependencies.
@@ -91,11 +91,23 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 - Menu bar icon: current track, source, play/pause/next/previous, show/hide each widget, hide all widgets,
   disable click-through, refresh detection, settings, quit.
 - Global show/hide shortcut, default ⌃⌥M, customizable (with an error message if another app already uses it).
-- **Artwork widget**: borderless transparent non-activating panel (never takes keyboard focus). It drags
-  anywhere, resizes from a corner grip (120–600 pt, stays square), and fades in hover controls and a progress
-  line. Settings cover corner radius, opacity, title/artist over or below the artwork or hidden, controls
-  (hover/always/never), artwork on/off, optional glow tinted by the cover's average color, and click-through
-  with a confirmation dialog.
+- **Mini Player**: borderless transparent non-activating panel (never takes keyboard focus). It drags anywhere and
+  resizes from a corner grip (Size 120–600 scales every layout in proportion). Layouts:
+  - **Square**: the original artwork widget, unchanged and still the default. Title/artist over, below, or hidden.
+  - **Rounded**: artwork with concentric rounded corners on a card, caption below.
+  - **CD, Spinning CD, Vinyl, Spinning Vinyl**: drawn with the Dock icon's renderer.
+  - **Horizontal**: artwork, title/artist, and a progress bar with times, plus controls.
+  - **Slim**: a single line.
+  - **Vertical**: a full player card.
+  - **Minimal**: artwork and controls only.
+  - **Simple**: text only.
+
+  Backgrounds for every layout except Square: Album Artwork (blurred cover), Frosted Glass, Liquid Glass
+  (`NSGlassEffectView` on macOS 26+), Gradient Blur (the cover's average color), Solid, and Transparent (light text
+  with a shadow). Settings only shows the options that apply to the chosen layout, under a live preview. Spinning discs
+  are turned by Core Animation in the window server: under 1% CPU for Auralis while spinning, and they freeze at their
+  current angle when playback pauses. Existing options still apply: corner radius, opacity, controls (hover/always/never),
+  optional glow tinted by the cover's average color, and click-through with a confirmation dialog.
 - **Dock companion**: adjustable width/height and corner radius. Backgrounds: Glass (`NSGlassEffectView`
   on macOS 26+), Blur, Solid, or None. Artist, artwork, and controls can each be toggled. Automatic placement
   beside a bottom, left, or right Dock, with fine-tune offsets; it falls back to centered above the Dock when
@@ -128,6 +140,7 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 | `Settings.swift` | `Settings` (Codable, one JSON blob in UserDefaults; new keys merge with defaults), `SettingsStore` |
 | `Layout.swift` | `WidgetLayoutStore` (per-display placement and restore) and `DockPositionManager` (Dock geometry) |
 | `WidgetWindows.swift` | `WidgetPanel`, `WidgetWindowController` (levels, Spaces, click-through, persistence), artwork and Dock controllers |
+| `MiniPlayer.swift` | Mini Player layouts (`MiniPlayerMetrics` shared by the view and window controller), backgrounds, progress bar, Core Animation `DiscView` |
 | `DockTile.swift` | `DockTileRenderer` (Core Graphics icon styles; static disc layers cached) and `DockTileController` (activation policy, spin timer) |
 | `WidgetViews.swift` | SwiftUI views and AppKit bridges (drag/hover/menu layer, resize grip, glass/blur backdrop) |
 | `SettingsView.swift`, `GlobalShortcutManager.swift`, `AuralisApp.swift` | Settings UI, hotkey, app entry/coordinator/menu bar |
@@ -137,7 +150,7 @@ separate classes would add a layer without adding behavior.
 
 Performance: providers are event-driven (distributed notifications, MediaRemote notifications), with one
 shared 10 s fallback refresh. AppleScript and artwork decoding run off the main thread. The artwork glow
-color is computed once per cover. The progress line's 1 s timeline only runs while you hover over the widget.
+color is computed once per cover. The Square layout's progress line ticks only while hovered. The progress bars in the Horizontal, Vertical, and Simple layouts tick once a second while playing and stop when paused.
 
 ## Known limitations
 

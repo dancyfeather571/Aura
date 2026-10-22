@@ -6,8 +6,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 | Phase | Feature | Status |
 |---|---|---|
 | 1 | Dock icon artwork: artwork, CD, vinyl (both can spin), jewel case, Polaroid; Dock right-click playback menu | **Done** |
-| 2 | Rename "Artwork Widget" → "Mini Player" (UI only; settings keys stay so saved settings survive); layouts and background styles | Next |
-| 3 | Shared visualizer view (decorative bars, artwork-derived colors); added to the Dock companion and Mini Player | |
+| 2 | Mini Player: rename (UI only; settings keys unchanged), 11 layouts, 6 backgrounds, live preview | **Done** |
+| 3 | Shared visualizer view (decorative bars, artwork-derived colors); added to the Dock companion and Mini Player | Next |
 | 4 | Menu bar: Controls mode and Player mode (each independent) | |
 | 5 | Dynamic notch: live activity, hover/click expansion, per-display, sizes, notch-less fallback | |
 | 6 | Song notifications (standard or notch-style), then lyrics | |
@@ -15,9 +15,9 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 
 ## Shared building blocks
 
-- `DockTileRenderer` (Core Graphics) draws the disc, case, and Polaroid styles. Phase 2 reuses it for the Mini Player's
-  CD/vinyl layouts, so both match.
-- Phase 2 extends `BackdropView` / `BackgroundStyle` with the new backgrounds, and the Mini Player and Dock companion share them.
+- `DockTileRenderer` (Core Graphics) draws the disc, case, and Polaroid styles. `discParts` splits a disc into static
+  layers and a print layer for the Mini Player's Core Animation `DiscView`, so the Dock icon and the Mini Player match.
+- `MiniPlayerBackgroundView` (backgrounds) and `ProgressBar` are reusable. The notch and the menu bar player should use them.
 - Phase 3's visualizer is a single SwiftUI view that animates only while playing and visible. Every surface uses it.
 
 ## Platform findings

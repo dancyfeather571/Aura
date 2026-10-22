@@ -296,19 +296,17 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
 
 final class ArtworkWidgetController: WidgetWindowController {
     init(store: SettingsStore, session: MusicSessionManager) {
-        super.init(name: "Artwork Widget", store: store, session: session, settingsPath: \.artwork, margin: 24)
-        setContent(ArtworkWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin))
+        super.init(name: "Mini Player", store: store, session: session, settingsPath: \.artwork, margin: 24)
+        setContent(MiniPlayerView(session: session, store: store, ui: ui, actions: actions, margin: margin))
         apply()
     }
 
-    override func contentSize(_ settings: Settings) -> CGSize {
-        let side = settings.artworkSize
-        let below = settings.textPlacement == .below ? Typography(settings, side: side).belowHeight : 0
-        return CGSize(width: side, height: side + below)
-    }
+    override func contentSize(_ settings: Settings) -> CGSize { MiniPlayerMetrics(settings).size }
 
     override func resize(from start: Settings, delta: CGSize) {
-        let side = start.artworkSize + max(delta.width, delta.height) // Square artwork: follow the larger drag axis.
+        // Layouts keep their proportions: follow the larger drag axis, relative to how wide or tall the layout is.
+        let size = contentSize(start), s = start.artworkSize
+        let side = s + max(delta.width * s / size.width, delta.height * s / size.height)
         store.settings.artworkSize = min(max(side, Settings.artworkSizeRange.lowerBound), Settings.artworkSizeRange.upperBound).rounded()
     }
 
