@@ -65,6 +65,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     private var resizeStart: Settings?
     private var screenObserver: NSObjectProtocol?
     private var screenWork: DispatchWorkItem?
+    private var pendingMove: DispatchWorkItem?
     private var wantsVisible = false
 
     init(name: String, store: SettingsStore, session: MusicSessionManager,
@@ -114,6 +115,8 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     func resetLayout(_ settings: inout Settings) {}
     func userDidMove(_ settings: inout Settings) {}
     func addMenuItems(to menu: NSMenu) {}
+    /// Called when displays, the Dock, or running apps change, before the frame is re-derived.
+    func geometryDidChange() {}
 
     // MARK: Applying settings
 
@@ -150,6 +153,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyFrame() {
+        guard pendingMove == nil else { return } // The user is dragging; the window server owns the frame.
         let settings = store.settings
         let content = contentSize(settings)
         let size = CGSize(width: content.width + margin * 2, height: content.height + margin * 2)
@@ -197,17 +201,28 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     /// The saved placement is not overwritten, so a widget returns to its monitor when it is reconnected.
     func scheduleScreenRefresh() {
         screenWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.applyFrame() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.geometryDidChange()
+            self?.applyFrame()
+        }
         screenWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    /// Fires continuously while dragging; persist once the window has been still for a moment.
     func windowDidMove(_ notification: Notification) {
         guard !applyingFrame else { return }
-        var settings = store.settings
-        settings[keyPath: settingsPath].placement = WidgetLayoutStore.placement(for: panel.frame, screens: ScreenGeometry.current)
-        userDidMove(&settings)
-        store.settings = settings
+        pendingMove?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingMove = nil
+            var settings = self.store.settings
+            settings[keyPath: self.settingsPath].placement = WidgetLayoutStore.placement(for: self.panel.frame, screens: ScreenGeometry.current)
+            self.userDidMove(&settings)
+            self.store.settings = settings
+        }
+        pendingMove = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     // MARK: Context menu
@@ -270,6 +285,9 @@ final class ArtworkWidgetController: WidgetWindowController {
 
 final class DockWidgetController: WidgetWindowController {
     private var observers: [NSObjectProtocol] = []
+    /// Reading Dock geometry costs a LaunchServices round trip per running app, so it is cached and only
+    /// re-read when displays, the Dock, or running apps change, not on every settings change.
+    private var cachedDock: DockInfo?
 
     init(store: SettingsStore, session: MusicSessionManager) {
         super.init(name: "Dock Companion", store: store, session: session, settingsPath: \.dock, margin: 14)
@@ -289,12 +307,16 @@ final class DockWidgetController: WidgetWindowController {
     override func contentSize(_ settings: Settings) -> CGSize { CGSize(width: settings.dockWidth, height: settings.dockHeight) }
 
     override func automaticFrame(windowSize: CGSize, settings: Settings) -> CGRect? {
-        guard settings.dockAutoPlace, let dock = DockPositionManager.currentDock() else { return nil }
+        guard settings.dockAutoPlace else { return nil }
+        if cachedDock == nil { cachedDock = DockPositionManager.currentDock() }
+        guard let dock = cachedDock else { return nil }
         let content = CGSize(width: windowSize.width - margin * 2, height: windowSize.height - margin * 2)
         return DockPositionManager.frame(for: content, dock: dock, alignment: settings.dockAlignment,
                                          offset: CGSize(width: settings.dockOffsetX, height: settings.dockOffsetY))
             .insetBy(dx: -margin, dy: -margin)
     }
+
+    override func geometryDidChange() { cachedDock = nil }
 
     override func userDidMove(_ settings: inout Settings) { settings.dockAutoPlace = false }
 
