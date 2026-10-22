@@ -75,7 +75,9 @@ struct MiniPlayerMetrics {
             let h = max(s * 0.22, 40).rounded()
             type = Typography(st, side: s); pad = (h * 0.14).rounded(); art = h - pad * 2
             controls = min(max(h * 0.5, 18), 44); radius = min(user, h / 2)
-            size = CGSize(width: showsControls ? (h + Self.controlsWidth(controls) + pad).rounded() : h, height: h)
+            // Each secondary button adds its 0.8 diameter plus 0.1 spacing, so Minimal grows instead of crowding them.
+            let extra = CGFloat(st.secondary(st.secondaryInMiniPlayer).placed.count) * controls * 0.9
+            size = CGSize(width: showsControls ? (h + Self.controlsWidth(controls) + extra + pad).rounded() : h, height: h)
         case .simple:
             type = Typography(st, side: s); pad = (s * 0.07).rounded(); art = 0
             controls = min(max(s * 0.12, 20), 40); radius = min(user, s / 2)
@@ -182,7 +184,8 @@ struct MiniPlayerView: View {
                 .allowsHitTesting(false)
             if showsControls(s) {
                 TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
-                                  style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer))
+                                  style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer),
+                                  maxWidth: m.art * 0.78 - m.controls * 0.5) // Inside the visible disc.
                     .padding(.horizontal, m.controls * 0.25)
                     .background(.regularMaterial, in: Capsule())
                     .environment(\.colorScheme, .dark)
@@ -297,11 +300,12 @@ struct MiniPlayerView: View {
     }
 
     /// Beside the title (Horizontal, Slim) the controls may take a bit over half of what the artwork leaves, so
-    /// the title stays readable. Minimal is sized for the transport buttons alone. Stacked layouts give them the full width.
+    /// the title stays readable. Stacked layouts give them the full width. Minimal is sized to fit them.
     private func controlsBudget(_ s: Settings, _ m: MiniPlayerMetrics) -> CGFloat? {
         switch s.miniLayout {
         case .horizontal, .horizontalSlim: return (m.size.width - m.art - m.pad * 3) * 0.6
-        case .minimal: return MiniPlayerMetrics.controlsWidth(m.controls)
+        case .vertical: return m.art
+        case .simple: return m.size.width - m.pad * 2
         default: return nil
         }
     }
@@ -313,7 +317,7 @@ struct MiniPlayerView: View {
             if showsControls(s) {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.black.opacity(0.18)).allowsHitTesting(false)
                 TransportControls(session: session, size: m.controls, accent: s.accentColor, style: s.artworkControlStyle,
-                                  secondary: s.secondary(s.secondaryInMiniPlayer))
+                                  secondary: s.secondary(s.secondaryInMiniPlayer), maxWidth: m.art - 16)
             }
             if ui.hovering, s.controlsMode != .never, let current = session.current {
                 VStack {

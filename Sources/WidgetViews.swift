@@ -221,46 +221,37 @@ struct TransportControls: View {
     /// Equal-size buttons with larger glyphs, for the menu bar.
     var compact = false
 
-    /// Optional buttons either side. Where the row doesn't fit, the outermost ones are left out.
+    /// Optional buttons either side.
     var secondary = SecondaryButtons()
-    /// Width the controls may take beside flexible content such as a title; without it they fit whatever width
-    /// they're offered (overlays). A stack would otherwise give them only an even share.
+    /// Width the row may take. A row that's wider is scaled down as a whole, so every button stays visible
+    /// at any widget size instead of some disappearing.
     var maxWidth: CGFloat? = nil
 
-    /// Every button has a fixed diameter, so a row's width is known exactly.
-    func width(_ secondary: SecondaryButtons) -> CGFloat {
+    /// Every button has a fixed diameter, so the row's width is known exactly.
+    var width: CGFloat {
         let n = CGFloat(secondary.placed.count)
         let transport = size * (compact ? 3 : 0.8 + 1.15 + 0.8)
         return transport + n * size * (compact ? 1 : 0.8) + (n + 2) * (spacing ?? size * 0.35)
     }
 
     var body: some View {
-        if secondary.isEmpty {
-            row(secondary)
-        } else if let maxWidth {
-            row(secondary.variants.first { width($0) <= maxWidth } ?? SecondaryButtons())
-        } else {
-            ViewThatFits(in: .horizontal) {
-                ForEach(secondary.variants, id: \.self) { row($0) }
-            }
-        }
-    }
-
-    private func row(_ secondary: SecondaryButtons) -> some View {
+        let scale = maxWidth.map { min(1, $0 / width) } ?? 1
+        let size = self.size * scale, spacing = (self.spacing ?? self.size * 0.35) * scale
         let commands = session.current?.commands ?? []
         let playing = session.current?.isPlaying ?? false
         let side = size * (compact ? 1 : 0.8)
-        return HStack(spacing: spacing ?? size * 0.35) {
+        HStack(spacing: spacing) {
             ForEach(secondary.left) { SecondaryButton(action: $0, session: session, diameter: side, accent: accent, plain: plain, style: style) }
-            button("backward", .previous, enabled: commands.contains(.previous), scale: compact ? 1 : 0.8)
-            button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: compact ? 1 : 1.15, prominent: true)
-            button("forward", .next, enabled: commands.contains(.next), scale: compact ? 1 : 0.8)
+            button("backward", .previous, enabled: commands.contains(.previous), diameter: size * (compact ? 1 : 0.8))
+            button(playing ? "pause" : "play", .togglePlayPause, enabled: commands.contains(.togglePlayPause),
+                   diameter: size * (compact ? 1 : 1.15), prominent: true)
+            button("forward", .next, enabled: commands.contains(.next), diameter: size * (compact ? 1 : 0.8))
             ForEach(secondary.right) { SecondaryButton(action: $0, session: session, diameter: side, accent: accent, plain: plain, style: style) }
         }
     }
 
-    private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, scale: CGFloat, prominent: Bool = false) -> some View {
-        ControlButton(symbol: style.symbol(symbol), diameter: size * scale, accent: prominent ? accent : nil, plain: plain, style: style,
+    private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, diameter: CGFloat, prominent: Bool = false) -> some View {
+        ControlButton(symbol: style.symbol(symbol), diameter: diameter, accent: prominent ? accent : nil, plain: plain, style: style,
                       glyphBoost: compact ? 1.6 : 1) {
             session.send(command)
         }
@@ -497,7 +488,7 @@ struct ArtworkWidgetView: View {
                     ZStack {
                         Color.black.opacity(0.18).allowsHitTesting(false)
                         TransportControls(session: session, size: min(max(side * 0.16, 26), 64), accent: s.accentColor,
-                                          style: s.artworkControlStyle, secondary: s.secondary(s.secondaryInMiniPlayer))
+                                          style: s.artworkControlStyle, secondary: s.secondary(s.secondaryInMiniPlayer), maxWidth: side - 20)
                     }
                     .transition(.opacity)
                 }

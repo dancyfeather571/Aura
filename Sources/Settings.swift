@@ -42,16 +42,6 @@ struct SecondaryButtons: Codable, Equatable, Hashable {
         return SecondaryButtons(left: Array(l), right: Array(r))
     }
 
-    /// Fallbacks for narrow layouts, widest first: the fuller side loses its outermost button until none are left.
-    var variants: [SecondaryButtons] {
-        var current = self, result = [self]
-        while !current.isEmpty {
-            if current.right.count >= current.left.count { current.right.removeLast() } else { current.left.removeFirst() }
-            result.append(current)
-        }
-        return result
-    }
-
     // MARK: Editing. Order runs left to right through the transport buttons, which sit between the sides.
 
     mutating func add(_ action: SecondaryAction, left toLeft: Bool) {

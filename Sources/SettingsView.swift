@@ -686,7 +686,7 @@ private struct SecondaryButtonsSection: View {
                 }
                 Toggle("In the Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
                 Toggle("In the Dock companion", isOn: $store.settings.secondaryInDock)
-                Text("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. When a layout is too narrow, the outermost buttons are left out.")
+                Text("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. In smaller layouts the whole row shrinks to fit, so the same buttons always show.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

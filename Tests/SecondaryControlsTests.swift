@@ -11,15 +11,6 @@ final class SecondaryControlsTests: XCTestCase {
         XCTAssertEqual(many.normalized.left.count, 5)
     }
 
-    func testNarrowLayoutsDropOutermostButtonsOfTheFullerSide() {
-        let v = SecondaryButtons(left: [.shuffle, .volume], right: [.loop, .favorite, .link]).variants
-        XCTAssertEqual(v[1], SecondaryButtons(left: [.shuffle, .volume], right: [.loop, .favorite]))
-        XCTAssertEqual(v[2], SecondaryButtons(left: [.shuffle, .volume], right: [.loop]))
-        XCTAssertEqual(v[3], SecondaryButtons(left: [.volume], right: [.loop]), "inner buttons survive longest")
-        XCTAssertEqual(v.last, SecondaryButtons())
-        XCTAssertEqual(SecondaryButtons().variants, [SecondaryButtons()])
-    }
-
     func testMovingCrossesTheTransportButtonsAndRespectsLimits() {
         let b = SecondaryButtons(left: [.link, .favorite], right: [.volume])
         XCTAssertEqual(b.moved(.favorite, by: 1), SecondaryButtons(left: [.link], right: [.favorite, .volume]))
@@ -28,6 +19,25 @@ final class SecondaryControlsTests: XCTestCase {
         XCTAssertNil(b.moved(.volume, by: 1))
         let full = SecondaryButtons(left: [.shuffle, .loop, .favorite, .volume, .link], right: [])
         XCTAssertNotNil(full.moved(.link, by: 1), "a full side can give one away")
+    }
+
+    func testMinimalLayoutGrowsToFitSecondaryButtons() {
+        var s = Settings()
+        s.miniLayout = .minimal
+        s.controlsMode = .always
+        let base = MiniPlayerMetrics(s).size.width
+        s.secondaryEnabled = true
+        s.secondaryButtons = SecondaryButtons(left: [.shuffle], right: [.loop, .favorite])
+        let m = MiniPlayerMetrics(s)
+        XCTAssertEqual(m.size.width, (base + 3 * m.controls * 0.9).rounded(), accuracy: 1)
+    }
+
+    func testRowWidthCountsEverySecondaryButton() {
+        let session = MusicSessionManager(providers: [])
+        let plain = TransportControls(session: session, size: 20, spacing: 2)
+        let full = TransportControls(session: session, size: 20, spacing: 2,
+                                     secondary: SecondaryButtons(left: [.shuffle, .volume], right: [.loop]))
+        XCTAssertEqual(full.width - plain.width, 3 * (16 + 2), accuracy: 0.001)
     }
 
     func testAddNeverDuplicates() {

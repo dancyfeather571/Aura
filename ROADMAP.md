@@ -25,9 +25,8 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   `VisualizerSource` case that pushes live levels onto the same layers.
 
 - `TransportControls(secondary:maxWidth:)` adds the optional secondary buttons (`SecondaryButtons`, edited in
-  Appearance) to any surface; the Mini Player and Dock companion use it, and the notch should too. Narrow rows fall
-  back through `SecondaryButtons.variants` (the fuller side loses its outermost button first). Beside flexible
-  content, pass `maxWidth`, since a stack would otherwise give the controls only an even share. The menu bar keeps
+  Appearance) to any surface; the Mini Player and Dock companion use it, and the notch should too. Pass `maxWidth`:
+  a wider row is scaled down as a whole, so the same buttons show at every widget size (Minimal grows to fit them). The menu bar keeps
   its fixed three buttons because its click mapping depends on that layout.
 - `MenuBarController` adds the Controls and Player status items beside the Auralis icon, which is untouched. Their
   SwiftUI views reuse `TransportControls` (`compact`: equal buttons, larger glyphs), `InlineVisualizer`, `ControlStyle`
