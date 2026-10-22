@@ -38,7 +38,8 @@ struct Settings: Codable, Equatable {
     var automaticSource = true
     var defaultSource = ProviderKind.spotify
     var systemNowPlayingEnabled = true
-    var shortcut: Shortcut? = .default
+    var shortcut = Shortcut.default
+    var shortcutEnabled = true
     var demoMode = false
 
     // Artwork widget

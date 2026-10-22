@@ -195,7 +195,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
 
     /// Display connected/disconnected, resolution or Dock changed: re-derive the frame from saved settings.
     /// The saved placement is not overwritten, so a widget returns to its monitor when it is reconnected.
-    private func scheduleScreenRefresh() {
+    func scheduleScreenRefresh() {
         screenWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.applyFrame() }
         screenWork = work
@@ -265,5 +265,56 @@ final class ArtworkWidgetController: WidgetWindowController {
 
     override func resetLayout(_ settings: inout Settings) {
         settings.artworkSize = Settings().artworkSize
+    }
+}
+
+final class DockWidgetController: WidgetWindowController {
+    private var observers: [NSObjectProtocol] = []
+
+    init(store: SettingsStore, session: MusicSessionManager) {
+        super.init(name: "Dock Companion", store: store, session: session, settingsPath: \.dock, margin: 14)
+        setContent(DockWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin))
+        // Apps launching or quitting change the Dock's length.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleScreenRefresh()
+            })
+        }
+        apply()
+    }
+
+    deinit { observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) } }
+
+    override func contentSize(_ settings: Settings) -> CGSize { CGSize(width: settings.dockWidth, height: settings.dockHeight) }
+
+    override func automaticFrame(windowSize: CGSize, settings: Settings) -> CGRect? {
+        guard settings.dockAutoPlace, let dock = DockPositionManager.currentDock() else { return nil }
+        let content = CGSize(width: windowSize.width - margin * 2, height: windowSize.height - margin * 2)
+        return DockPositionManager.frame(for: content, dock: dock, alignment: settings.dockAlignment,
+                                         offset: CGSize(width: settings.dockOffsetX, height: settings.dockOffsetY))
+            .insetBy(dx: -margin, dy: -margin)
+    }
+
+    override func userDidMove(_ settings: inout Settings) { settings.dockAutoPlace = false }
+
+    override func resize(from start: Settings, delta: CGSize) {
+        store.settings.dockWidth = min(max(start.dockWidth + delta.width, Settings.dockWidthRange.lowerBound), Settings.dockWidthRange.upperBound).rounded()
+        store.settings.dockHeight = min(max(start.dockHeight + delta.height, Settings.dockHeightRange.lowerBound), Settings.dockHeightRange.upperBound).rounded()
+    }
+
+    override func resetLayout(_ settings: inout Settings) {
+        let defaults = Settings()
+        settings.dockWidth = defaults.dockWidth
+        settings.dockHeight = defaults.dockHeight
+        settings.dockAutoPlace = true
+        settings.dockOffsetX = 0
+        settings.dockOffsetY = 0
+    }
+
+    override func addMenuItems(to menu: NSMenu) {
+        menu.addItem(ClosureMenuItem("Snap to Dock", checked: store.settings.dockAutoPlace) { [weak self] in
+            self?.store.settings.dockAutoPlace.toggle()
+        })
     }
 }

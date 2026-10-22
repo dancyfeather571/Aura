@@ -42,7 +42,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
         applySessionSettings(settings.settings)
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
-        widgets = [ArtworkWidgetController(store: settings, session: session)]
+        widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
         settings.observe { [weak self] old, new in
             guard let self else { return }
@@ -88,6 +88,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let s = settings.settings
         menu.addItem(ClosureMenuItem("Show Artwork Widget", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })
+        menu.addItem(ClosureMenuItem("Show Dock Companion", checked: s.dock.enabled) { [weak self] in self?.settings.settings.dock.enabled.toggle() })
         if s.artwork.clickThrough || s.dock.clickThrough {
             menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in
                 self?.settings.settings.artwork.clickThrough = false

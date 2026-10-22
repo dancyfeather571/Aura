@@ -59,3 +59,92 @@ enum WidgetLayoutStore {
         return i.isNull ? 0 : i.width * i.height
     }
 }
+
+enum DockEdge: String { case bottom, left, right }
+
+struct DockInfo: Equatable {
+    var edge: DockEdge
+    var screen: ScreenGeometry
+    /// Depth of the Dock band (height for a bottom Dock, width for a side Dock).
+    var thickness: CGFloat
+    /// Estimated length of the icon bar along its edge.
+    var length: CGFloat
+    var autohide: Bool
+}
+
+/// Places the Dock companion next to the real Dock. The Dock process is never modified; its geometry is
+/// read from its preferences and from the gap between each screen's frame and visible frame.
+enum DockPositionManager {
+    static func currentDock(screens: [ScreenGeometry] = ScreenGeometry.current) -> DockInfo? {
+        guard !screens.isEmpty else { return nil }
+        let edge = DockEdge(rawValue: dockPref("orientation") as? String ?? "bottom") ?? .bottom
+        let autohide = dockPref("autohide") as? Bool ?? false
+        let tile = CGFloat((dockPref("tilesize") as? NSNumber)?.doubleValue ?? 48)
+        func inset(_ s: ScreenGeometry) -> CGFloat {
+            switch edge {
+            case .bottom: return s.visibleFrame.minY - s.frame.minY
+            case .left: return s.visibleFrame.minX - s.frame.minX
+            case .right: return s.frame.maxX - s.visibleFrame.maxX
+            }
+        }
+        // The screen showing the Dock is the one whose visible frame is inset on the Dock's edge.
+        let screen = screens.max { inset($0) < inset($1) }.flatMap { inset($0) > 0 ? $0 : nil } ?? screens[0]
+        let thickness = autohide || inset(screen) <= 0 ? tile + 18 : inset(screen)
+        let span = edge == .bottom ? screen.frame.width : screen.frame.height
+        return DockInfo(edge: edge, screen: screen, thickness: thickness,
+                        length: min(span, estimatedLength(tileSize: tile)), autohide: autohide)
+    }
+
+    /// Content rect for a widget of `size` beside the Dock. `trailing` = right of / below the Dock,
+    /// `leading` = left of / above it, `center` = centered above a bottom Dock or beside a side Dock.
+    /// When there is no room beside a bottom Dock, falls back to centered above it so Dock icons stay uncovered.
+    static func frame(for size: CGSize, dock: DockInfo, alignment: DockAlignment, gap: CGFloat = 10,
+                      offset: CGSize = .zero) -> CGRect {
+        let f = dock.screen.frame
+        var rect = CGRect(origin: .zero, size: size)
+        switch dock.edge {
+        case .bottom:
+            let barMinX = f.midX - dock.length / 2, barMaxX = f.midX + dock.length / 2
+            let inBand = f.minY + max(gap / 2, (dock.thickness - size.height) / 2)
+            let above = CGRect(x: f.midX - size.width / 2, y: f.minY + dock.thickness + gap, width: size.width, height: size.height)
+            switch alignment {
+            case .trailing: rect.origin = CGPoint(x: barMaxX + gap, y: inBand)
+            case .leading: rect.origin = CGPoint(x: barMinX - gap - size.width, y: inBand)
+            case .center: rect = above
+            }
+            if rect.minX < f.minX || rect.maxX > f.maxX { rect = above }
+        case .left, .right:
+            let barMinY = f.midY - dock.length / 2, barMaxY = f.midY + dock.length / 2
+            let x = dock.edge == .left ? f.minX + dock.thickness + gap : f.maxX - dock.thickness - gap - size.width
+            switch alignment {
+            case .trailing: rect.origin = CGPoint(x: x, y: barMinY - gap - size.height)
+            case .leading: rect.origin = CGPoint(x: x, y: barMaxY + gap)
+            case .center: rect.origin = CGPoint(x: x, y: f.midY - size.height / 2)
+            }
+            if rect.minY < f.minY { rect.origin.y = f.minY + gap }
+            if rect.maxY > dock.screen.visibleFrame.maxY { rect.origin.y = dock.screen.visibleFrame.maxY - gap - size.height }
+        }
+        rect = rect.offsetBy(dx: offset.width, dy: offset.height)
+        return WidgetLayoutStore.clamp(rect, into: f)
+    }
+
+    // ponytail: Dock length is estimated from item counts × tile size (magnification and spacers ignored).
+    // The dockOffsetX/Y settings are the calibration knob; an AX-based measurement would need Accessibility access.
+    static func estimatedLength(tileSize: CGFloat) -> CGFloat {
+        let persistent = (dockPref("persistent-apps") as? [[String: Any]]) ?? []
+        let persistentIDs = Set(persistent.compactMap { (($0["tile-data"] as? [String: Any])?["bundle-identifier"] as? String) })
+        let others = (dockPref("persistent-others") as? [Any])?.count ?? 0
+        let runningExtra = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !persistentIDs.contains($0.bundleIdentifier ?? "") && $0.bundleIdentifier != "com.apple.finder"
+        }.count
+        let showRecents = dockPref("show-recents") as? Bool ?? true
+        let recents = showRecents ? min(3, (dockPref("recent-apps") as? [Any])?.count ?? 0) : 0
+        let items = 1 /* Finder */ + persistent.count + max(runningExtra, recents) + others + 1 /* Trash */
+        let separators = 1 + (runningExtra + recents > 0 ? 1 : 0)
+        return CGFloat(items) * tileSize * 1.06 + CGFloat(separators) * tileSize * 0.3 + tileSize * 0.4
+    }
+
+    private static func dockPref(_ key: String) -> Any? {
+        CFPreferencesCopyAppValue(key as CFString, "com.apple.dock" as CFString)
+    }
+}

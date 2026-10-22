@@ -119,7 +119,12 @@ struct BackdropView: NSViewRepresentable {
     let style: BackgroundStyle
     let cornerRadius: CGFloat
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    func makeNSView(context: Context) -> NSView { PassthroughView() }
+
+    /// Purely visual: lets clicks reach the InteractionLayer underneath.
+    final class PassthroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     func updateNSView(_ container: NSView, context: Context) {
         let effect: NSView
@@ -153,6 +158,8 @@ struct TransportControls: View {
     let size: CGFloat
     var accent: Color? = nil
     var spacing: CGFloat? = nil
+    /// Plain symbols for adaptive backgrounds (Dock companion) instead of dark circles over artwork.
+    var plain = false
 
     var body: some View {
         let commands = session.current?.commands ?? []
@@ -165,7 +172,7 @@ struct TransportControls: View {
     }
 
     private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, scale: CGFloat, prominent: Bool = false) -> some View {
-        ControlButton(symbol: symbol, diameter: size * scale, accent: prominent ? accent : nil) { session.send(command) }
+        ControlButton(symbol: symbol, diameter: size * scale, accent: prominent ? accent : nil, plain: plain) { session.send(command) }
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.35)
             .help(command == .togglePlayPause ? (session.current?.isPlaying == true ? "Pause" : "Play") : command == .next ? "Next" : "Previous")
@@ -176,6 +183,7 @@ private struct ControlButton: View {
     let symbol: String
     let diameter: CGFloat
     let accent: Color?
+    var plain = false
     let action: () -> Void
     @State private var hovered = false
 
@@ -183,11 +191,12 @@ private struct ControlButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: diameter * 0.42, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(plain && accent == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: diameter, height: diameter)
                 .background {
                     if let accent { Circle().fill(accent.opacity(hovered ? 1 : 0.85)) }
+                    else if plain { Circle().fill(.primary.opacity(hovered ? 0.12 : 0)) }
                     else { Circle().fill(.black.opacity(hovered ? 0.55 : 0.35)) }
                 }
                 .contentShape(Circle())
@@ -350,5 +359,83 @@ struct ArtworkWidgetView: View {
         }
         .foregroundStyle(.primary)
         .shadow(color: .black.opacity(0.35), radius: 2)
+    }
+}
+
+// MARK: - Dock companion
+
+struct DockWidgetView: View {
+    let session: MusicSessionManager
+    let store: SettingsStore
+    let ui: WidgetUIState
+    let actions: WidgetActions
+    let margin: CGFloat
+
+    var body: some View {
+        let s = store.settings
+        let height = s.dockHeight
+        let pad = (height * 0.14).rounded()
+        let radius = min(s.dock.cornerRadius, height / 2)
+        let type = Typography(s, side: height * 3.2)
+        let current = session.current
+
+        HStack(spacing: pad) {
+            if s.dockShowArtwork {
+                thumbnail(size: height - pad * 2, radius: max(4, radius - pad))
+                    .allowsHitTesting(false)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(type.title).lineLimit(1)
+                if s.dockShowArtist {
+                    Text(current.map { $0.artist ?? $0.appName } ?? "Auralis").font(type.artist).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
+            if s.dockShowControls, current != nil {
+                TransportControls(session: session, size: min(max(height * 0.56, 22), 44), accent: s.accentColor,
+                                  spacing: 2, plain: true)
+            }
+        }
+        .padding(.horizontal, pad + 2)
+        .padding(.vertical, pad)
+        .frame(width: s.dockWidth, height: height)
+        .background { background(s.dockBackground, radius: radius) }
+        .background(InteractionLayer(ui: ui, actions: actions))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            if ui.hovering && !s.dock.locked {
+                ResizeGrip(actions: actions).frame(width: 14, height: 14).padding(2).transition(.opacity)
+            }
+        }
+        .shadow(color: .black.opacity(s.dockBackground == .clear ? 0 : 0.3), radius: 8, y: 3)
+        .padding(margin)
+        .animation(s.animation(), value: ui.hovering)
+        .animation(s.animation(0.35), value: session.current?.artworkKey)
+    }
+
+    @ViewBuilder
+    private func thumbnail(size: CGFloat, radius: CGFloat) -> some View {
+        ZStack {
+            if let image = session.artwork {
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                    .id(session.current?.artworkKey)
+                    .transition(.opacity)
+            } else {
+                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.primary.opacity(0.1))
+                Image(systemName: "music.note").font(.system(size: size * 0.4)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func background(_ style: BackgroundStyle, radius: CGFloat) -> some View {
+        switch style {
+        case .glass, .material: BackdropView(style: style, cornerRadius: radius)
+        case .solid: Color(nsColor: .windowBackgroundColor).opacity(0.96)
+        case .clear: Color.black.opacity(0.001) // Keeps the area draggable.
+        }
     }
 }
