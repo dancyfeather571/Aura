@@ -125,8 +125,12 @@ struct MiniPlayerView: View {
             }
             .shadow(color: transparent ? .clear : glow?.opacity(0.7) ?? .black.opacity(0.3), radius: glow == nil ? 10 : 18, y: glow == nil ? 4 : 0)
             .background {
-                // Clicks pass through fully transparent pixels; this keeps every layout draggable, even Transparent.
-                shape.fill(.black.opacity(0.01)).background(InteractionLayer(ui: ui, actions: actions))
+                ZStack {
+                    // The window server passes clicks through fully transparent pixels; this keeps Transparent draggable.
+                    // Not hit-testable itself: SwiftUI would take the click and the drag layer above would never see it.
+                    shape.fill(.black.opacity(0.01)).allowsHitTesting(false)
+                    InteractionLayer(ui: ui, actions: actions)
+                }
             }
             .padding(margin)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -169,6 +173,7 @@ struct MiniPlayerView: View {
         return ZStack {
             DiscView(style: s.miniLayout.disc ?? .cd, artwork: art, artworkKey: session.current?.artworkKey, side: m.art,
                      spinning: s.miniLayout.spins && session.current?.isPlaying == true, speed: s.animationSpeed)
+                .allowsHitTesting(false)
             if showsControls(s) {
                 TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
                                   style: s.artworkControlStyle, plain: true)
