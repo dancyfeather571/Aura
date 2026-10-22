@@ -139,14 +139,23 @@ extension NSFont {
     var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
 }
 
-/// `Auralis --diagnose`: starts every provider, waits, prints what each one sees, and exits.
+/// `Auralis --diagnose [--send togglePlayPause|play|pause|next|previous]`: starts every provider, waits,
+/// optionally sends a command to the selected session, prints what each provider sees, and exits.
 enum Diagnostics {
     static func runAndExit(wait: TimeInterval = 4) {
         let session = MusicSessionManager()
         session.start()
+        let args = CommandLine.arguments
+        let command = args.firstIndex(of: "--send").flatMap { args.indices.contains($0 + 1) ? PlaybackCommand(rawValue: args[$0 + 1]) : nil }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-            print(report(session))
-            exit(0)
+            guard let command else { print(report(session)); exit(0) }
+            print("Before: \(session.current?.title ?? "none") playing=\(session.current?.isPlaying ?? false)")
+            print("Sending \(command.rawValue) to \(session.current?.appName ?? "nothing")")
+            session.send(command)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                print("After:  \(session.current?.title ?? "none") playing=\(session.current?.isPlaying ?? false)")
+                exit(0)
+            }
         }
     }
 
