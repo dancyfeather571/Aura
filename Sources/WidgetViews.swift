@@ -454,7 +454,9 @@ struct DockWidgetView: View {
 
         HStack(spacing: pad) {
             if s.dockShowArtwork {
-                thumbnail(size: height - pad * 2, radius: max(4, radius - pad))
+                // Square like the artwork widget, with its corner rounding scaled down, not the companion's pill shape.
+                let side = height - pad * 2
+                thumbnail(size: side, radius: side * min(s.artwork.cornerRadius, s.artworkSize / 2) / s.artworkSize)
                     .allowsHitTesting(false)
             }
             VStack(alignment: .leading, spacing: 1) {
