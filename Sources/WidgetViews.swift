@@ -1,0 +1,354 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Shared styling
+
+struct Typography {
+    let titleSize: CGFloat
+    let artistSize: CGFloat
+    let design: Font.Design
+    let titleWeight: Font.Weight
+
+    init(_ settings: Settings, side: CGFloat) {
+        titleSize = min(max(side * 0.058, 12), 22)
+        artistSize = (titleSize * 0.84).rounded()
+        titleWeight = settings.boldTitles ? .semibold : .regular
+        switch settings.fontStyle {
+        case .standard: design = .default
+        case .rounded: design = .rounded
+        case .serif: design = .serif
+        case .monospaced: design = .monospaced
+        }
+    }
+
+    var title: Font { .system(size: titleSize, weight: titleWeight, design: design) }
+    var artist: Font { .system(size: artistSize, weight: .regular, design: design) }
+    static let belowSpacing: CGFloat = 8
+    var belowHeight: CGFloat { Self.belowSpacing + (titleSize + artistSize) * 1.3 + 2 }
+}
+
+extension Settings {
+    var accentColor: Color { Color(nsColor: NSColor(hex: accentHex) ?? .systemPurple) }
+    func animation(_ base: Double = 0.22) -> Animation { .easeInOut(duration: base / max(0.25, animationSpeed)) }
+}
+
+// MARK: - AppKit bridges
+
+/// Sits behind widget content: drags the window, tracks hover even when Auralis is inactive, and shows the context menu.
+struct InteractionLayer: NSViewRepresentable {
+    let ui: WidgetUIState
+    let actions: WidgetActions
+
+    func makeNSView(context: Context) -> InteractionView { InteractionView() }
+
+    func updateNSView(_ view: InteractionView, context: Context) {
+        view.ui = ui
+        view.actions = actions
+    }
+
+    final class InteractionView: NSView {
+        var ui: WidgetUIState?
+        var actions = WidgetActions()
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard ui?.locked == false else { return }
+            window?.performDrag(with: event)
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? { actions.menu() }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { ui?.hovering = true }
+        override func mouseExited(with event: NSEvent) { ui?.hovering = false }
+    }
+}
+
+struct ResizeGrip: NSViewRepresentable {
+    let actions: WidgetActions
+
+    func makeNSView(context: Context) -> GripView { GripView() }
+    func updateNSView(_ view: GripView, context: Context) { view.actions = actions }
+
+    final class GripView: NSView {
+        var actions = WidgetActions()
+        private var start = NSPoint.zero
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            start = NSEvent.mouseLocation
+            actions.beginResize()
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            let p = NSEvent.mouseLocation
+            actions.resize(CGSize(width: p.x - start.x, height: start.y - p.y))
+        }
+
+        override func resetCursorRects() {
+            if #available(macOS 15.0, *) {
+                addCursorRect(bounds, cursor: .frameResize(position: .bottomRight, directions: .all))
+            } else {
+                addCursorRect(bounds, cursor: .crosshair)
+            }
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let path = NSBezierPath()
+            for inset in [4.0, 8.0] {
+                path.move(to: NSPoint(x: bounds.maxX - 3, y: inset - 1))
+                path.line(to: NSPoint(x: bounds.maxX - inset - 1, y: 3))
+            }
+            path.lineWidth = 1.5
+            path.lineCapStyle = .round
+            NSColor.white.withAlphaComponent(0.8).setStroke()
+            path.stroke()
+        }
+    }
+}
+
+/// Behind-window blur. `glass` uses Liquid Glass on macOS 26+, falling back to a HUD material.
+struct BackdropView: NSViewRepresentable {
+    let style: BackgroundStyle
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        let effect: NSView
+        if style == .glass, #available(macOS 26.0, *) {
+            let glass = (container.subviews.first as? NSGlassEffectView) ?? NSGlassEffectView()
+            glass.cornerRadius = cornerRadius
+            effect = glass
+        } else {
+            let visual = (container.subviews.first as? NSVisualEffectView) ?? NSVisualEffectView()
+            visual.material = .hudWindow
+            visual.blendingMode = .behindWindow
+            visual.state = .active
+            visual.wantsLayer = true
+            visual.layer?.cornerRadius = cornerRadius
+            visual.layer?.masksToBounds = true
+            effect = visual
+        }
+        if container.subviews.first !== effect {
+            container.subviews.forEach { $0.removeFromSuperview() }
+            effect.frame = container.bounds
+            effect.autoresizingMask = [.width, .height]
+            container.addSubview(effect)
+        }
+    }
+}
+
+// MARK: - Controls
+
+struct TransportControls: View {
+    let session: MusicSessionManager
+    let size: CGFloat
+    var accent: Color? = nil
+    var spacing: CGFloat? = nil
+
+    var body: some View {
+        let commands = session.current?.commands ?? []
+        let playing = session.current?.isPlaying ?? false
+        HStack(spacing: spacing ?? size * 0.35) {
+            button("backward.fill", .previous, enabled: commands.contains(.previous), scale: 0.8)
+            button(playing ? "pause.fill" : "play.fill", .togglePlayPause, enabled: commands.contains(.togglePlayPause), scale: 1.15, prominent: true)
+            button("forward.fill", .next, enabled: commands.contains(.next), scale: 0.8)
+        }
+    }
+
+    private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, scale: CGFloat, prominent: Bool = false) -> some View {
+        ControlButton(symbol: symbol, diameter: size * scale, accent: prominent ? accent : nil) { session.send(command) }
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.35)
+            .help(command == .togglePlayPause ? (session.current?.isPlaying == true ? "Pause" : "Play") : command == .next ? "Next" : "Previous")
+    }
+}
+
+private struct ControlButton: View {
+    let symbol: String
+    let diameter: CGFloat
+    let accent: Color?
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: diameter * 0.42, weight: .semibold))
+                .foregroundStyle(.white)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: diameter, height: diameter)
+                .background {
+                    if let accent { Circle().fill(accent.opacity(hovered ? 1 : 0.85)) }
+                    else { Circle().fill(.black.opacity(hovered ? 0.55 : 0.35)) }
+                }
+                .contentShape(Circle())
+                .scaleEffect(hovered ? 1.08 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovered)
+    }
+}
+
+struct ProgressLine: View {
+    let snapshot: PlaybackSnapshot
+    let accent: Color
+
+    var body: some View {
+        if let duration = snapshot.duration {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let fraction = (snapshot.position(at: context.date) ?? 0) / duration
+                GeometryReader { proxy in
+                    Capsule().fill(.white.opacity(0.25))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(accent).frame(width: proxy.size.width * fraction)
+                        }
+                }
+                .frame(height: 3)
+            }
+        }
+    }
+}
+
+// MARK: - Artwork widget
+
+struct ArtworkWidgetView: View {
+    let session: MusicSessionManager
+    let store: SettingsStore
+    let ui: WidgetUIState
+    let actions: WidgetActions
+    let margin: CGFloat
+
+    var body: some View {
+        let s = store.settings
+        let side = s.artworkSize
+        let type = Typography(s, side: side)
+        let radius = min(s.artwork.cornerRadius, side / 2)
+        let current = session.current
+        let showControls = current != nil && (s.controlsMode == .always || (s.controlsMode == .hover && ui.hovering))
+        let glow = s.artworkGlow ? session.artworkColor.map { Color(nsColor: $0) } : nil
+
+        VStack(spacing: Typography.belowSpacing) {
+            ZStack {
+                cover(s, type: type, side: side)
+                    .allowsHitTesting(false)
+                if s.textPlacement == .overlay, s.artworkShowImage, let current {
+                    overlayText(current, type: type)
+                        .allowsHitTesting(false)
+                }
+                if showControls {
+                    ZStack {
+                        Color.black.opacity(0.18).allowsHitTesting(false)
+                        TransportControls(session: session, size: min(max(side * 0.16, 26), 64), accent: s.accentColor)
+                    }
+                    .transition(.opacity)
+                }
+                if ui.hovering, let current, s.controlsMode != .never {
+                    VStack {
+                        Spacer()
+                        ProgressLine(snapshot: current, accent: s.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, s.textPlacement == .overlay && s.artworkShowImage ? 4 : 8)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .frame(width: side, height: side)
+            .background(InteractionLayer(ui: ui, actions: actions))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                if ui.hovering && !s.artwork.locked {
+                    ResizeGrip(actions: actions).frame(width: 18, height: 18).padding(4).transition(.opacity)
+                }
+            }
+            .shadow(color: glow?.opacity(0.75) ?? .black.opacity(0.35), radius: glow == nil ? 10 : 20, y: glow == nil ? 4 : 0)
+
+            if s.textPlacement == .below {
+                belowText(current, type: type)
+                    .frame(width: side, alignment: .leading)
+                    .background(InteractionLayer(ui: ui, actions: actions))
+            }
+        }
+        .padding(margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(s.animation(), value: showControls)
+        .animation(s.animation(), value: ui.hovering)
+        .animation(s.animation(0.35), value: session.current?.artworkKey)
+    }
+
+    @ViewBuilder
+    private func cover(_ s: Settings, type: Typography, side: CGFloat) -> some View {
+        if let current = session.current {
+            if s.artworkShowImage, let image = session.artwork {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: side, height: side)
+                    .id(current.artworkKey)
+                    .transition(.opacity)
+            } else {
+                // Real track, but artwork is hidden or the source exposes none: show the metadata, not a fake cover.
+                ZStack {
+                    Rectangle().fill(.black.opacity(0.55)).background(BackdropView(style: .material, cornerRadius: 0))
+                    VStack(spacing: 6) {
+                        Image(systemName: "music.note").font(.system(size: side * 0.16, weight: .light)).foregroundStyle(.white.opacity(0.6))
+                        if !s.artworkShowImage || s.textPlacement != .below {
+                            Text(current.title ?? "Unknown title").font(type.title).foregroundStyle(.white).lineLimit(2)
+                            if let artist = current.artist { Text(artist).font(type.artist).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(14)
+                }
+            }
+        } else {
+            ZStack {
+                Rectangle().fill(.black.opacity(0.5)).background(BackdropView(style: .material, cornerRadius: 0))
+                VStack(spacing: 8) {
+                    Image(systemName: "music.note").font(.system(size: side * 0.16, weight: .light))
+                    Text("Nothing Playing").font(type.title)
+                    Text("Play music in Spotify, Music or a browser").font(type.artist).opacity(0.6).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(16)
+            }
+        }
+    }
+
+    private func overlayText(_ current: PlaybackSnapshot, type: Typography) -> some View {
+        VStack {
+            Spacer()
+            VStack(alignment: .leading, spacing: 2) {
+                Text(current.title ?? "Unknown title").font(type.title).lineLimit(1)
+                if let artist = current.artist { Text(artist).font(type.artist).opacity(0.75).lineLimit(1) }
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.4), radius: 3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.top, 28)
+            .padding(.bottom, 14)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    private func belowText(_ current: PlaybackSnapshot?, type: Typography) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(current?.title ?? "Nothing Playing").font(type.title).lineLimit(1)
+            Text(current?.artist ?? " ").font(type.artist).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .foregroundStyle(.primary)
+        .shadow(color: .black.opacity(0.35), radius: 2)
+    }
+}

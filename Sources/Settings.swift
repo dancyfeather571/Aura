@@ -1,0 +1,135 @@
+import AppKit
+import Carbon.HIToolbox
+import Observation
+
+enum TextPlacement: String, Codable, CaseIterable { case overlay, below, hidden }
+enum ControlsMode: String, Codable, CaseIterable { case hover, always, never }
+enum WindowLayer: String, Codable, CaseIterable { case desktop, normal, floating }
+enum DockAlignment: String, Codable, CaseIterable { case trailing, leading, center }
+enum BackgroundStyle: String, Codable, CaseIterable { case glass, material, solid, clear }
+enum Theme: String, Codable, CaseIterable { case system, light, dark }
+enum FontStyle: String, Codable, CaseIterable { case standard, rounded, serif, monospaced }
+
+struct Shortcut: Codable, Equatable {
+    var keyCode: UInt32
+    /// Carbon modifier mask (cmdKey, optionKey, controlKey, shiftKey).
+    var modifiers: UInt32
+    var display: String
+
+    static let `default` = Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥M")
+}
+
+struct WidgetWindowSettings: Codable, Equatable {
+    var enabled = true
+    var layer = WindowLayer.floating
+    var allSpaces = true
+    var overFullscreen = false
+    var opacity = 1.0
+    var cornerRadius = 16.0
+    var clickThrough = false
+    var locked = false
+    /// Top-left anchored position; `nil` until first shown.
+    var placement: SavedPlacement?
+}
+
+struct Settings: Codable, Equatable {
+    // General
+    var showMenuBarIcon = true
+    var automaticSource = true
+    var defaultSource = ProviderKind.spotify
+    var systemNowPlayingEnabled = true
+    var shortcut: Shortcut? = .default
+    var demoMode = false
+
+    // Artwork widget
+    var artwork = WidgetWindowSettings()
+    var artworkSize = 240.0
+    var artworkShowImage = true
+    var textPlacement = TextPlacement.overlay
+    var controlsMode = ControlsMode.hover
+
+    // Dock companion
+    var dock = WidgetWindowSettings(cornerRadius: 14)
+    var dockWidth = 340.0
+    var dockHeight = 56.0
+    var dockAutoPlace = true
+    var dockAlignment = DockAlignment.trailing
+    /// Manual calibration added to the automatic Dock placement.
+    var dockOffsetX = 0.0
+    var dockOffsetY = 0.0
+    var dockBackground = BackgroundStyle.glass
+    var dockShowArtwork = true
+    var dockShowArtist = true
+    var dockShowControls = true
+
+    // Appearance
+    var theme = Theme.dark
+    var accentHex = "#8E7CFF"
+    var animationSpeed = 1.0
+    var artworkGlow = false
+    var fontStyle = FontStyle.standard
+    var boldTitles = true
+
+    static let artworkSizeRange = 120.0...600.0
+    static let dockWidthRange = 220.0...720.0
+    static let dockHeightRange = 40.0...120.0
+
+    /// Decodes stored settings on top of the defaults, so keys added in later versions keep their default values.
+    static func decode(_ data: Data) -> Settings {
+        guard let defaults = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Settings())) as? [String: Any],
+              let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let merged = try? JSONSerialization.data(withJSONObject: deepMerge(defaults, stored)),
+              let settings = try? JSONDecoder().decode(Settings.self, from: merged) else { return Settings() }
+        return settings
+    }
+
+    private static func deepMerge(_ base: [String: Any], _ overlay: [String: Any]) -> [String: Any] {
+        base.merging(overlay) { old, new in
+            if let old = old as? [String: Any], let new = new as? [String: Any] { return deepMerge(old, new) }
+            return new
+        }
+    }
+}
+
+@Observable
+final class SettingsStore {
+    var settings: Settings {
+        didSet {
+            guard settings != oldValue else { return }
+            save()
+            observers.forEach { $0(oldValue, settings) }
+        }
+    }
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let key: String
+    @ObservationIgnored private var observers: [(Settings, Settings) -> Void] = []
+
+    init(defaults: UserDefaults = .standard, key: String = "settings.v1") {
+        self.defaults = defaults
+        self.key = key
+        settings = defaults.data(forKey: key).map(Settings.decode) ?? Settings()
+    }
+
+    func observe(_ handler: @escaping (_ old: Settings, _ new: Settings) -> Void) { observers.append(handler) }
+
+    func reset() { settings = Settings() }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: key) }
+    }
+}
+
+extension NSColor {
+    convenience init?(hex: String) {
+        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        self.init(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                  blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    var hexString: String {
+        let c = usingColorSpace(.sRGB) ?? self
+        return String(format: "#%02X%02X%02X", Int(round(c.redComponent * 255)), Int(round(c.greenComponent * 255)), Int(round(c.blueComponent * 255)))
+    }
+}

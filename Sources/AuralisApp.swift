@@ -26,8 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 final class AppCoordinator: NSObject, NSMenuDelegate {
+    let settings = SettingsStore()
     let session = MusicSessionManager()
     private var statusItem: NSStatusItem?
+    private var widgets: [WidgetWindowController] = []
+    private var widgetsHidden = false
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -36,29 +39,74 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         statusItem = item
-        session.start()
+
+        applySessionSettings(settings.settings)
+        session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
+        widgets = [ArtworkWidgetController(store: settings, session: session)]
+        widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
+        settings.observe { [weak self] old, new in
+            guard let self else { return }
+            self.applySessionSettings(new)
+            if old.systemNowPlayingEnabled != new.systemNowPlayingEnabled {
+                self.session.setSystemProviderEnabled(new.systemNowPlayingEnabled)
+            }
+        }
     }
 
     func stop() { session.stop() }
+
+    private func applySessionSettings(_ s: Settings) {
+        session.manualSource = s.automaticSource ? nil : s.defaultSource
+        session.demoMode = s.demoMode
+        NSApp.appearance = WidgetWindowController.appearance(for: s.theme)
+        statusItem?.isVisible = s.showMenuBarIcon
+    }
+
+    func toggleWidgets() {
+        widgetsHidden.toggle()
+        widgets.forEach { $0.globallyHidden = widgetsHidden }
+    }
+
+    func openSettings() {
+        // Settings window arrives in Phase 4.
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let current = session.current
         let title = current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "Nothing playing"
-        menu.addItem(NSMenuItem(title: title.isEmpty ? "Unknown track" : title, action: nil, keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Source: \(current?.appName ?? "none")", action: nil, keyEquivalent: ""))
+        let header = NSMenuItem(title: title.isEmpty ? "Unknown track" : title, action: nil, keyEquivalent: "")
+        header.attributedTitle = NSAttributedString(string: header.title, attributes: [.font: NSFont.menuFont(ofSize: 0).bold])
+        menu.addItem(header)
+        menu.addItem(NSMenuItem(title: "Source: \(current.map { $0.appName } ?? "none")\(settings.settings.automaticSource ? " (automatic)" : "")",
+                                action: nil, keyEquivalent: ""))
+        if current != nil {
+            menu.addItem(ClosureMenuItem(current?.isPlaying == true ? "Pause" : "Play") { [weak self] in self?.session.send(.togglePlayPause) })
+            menu.addItem(ClosureMenuItem("Next Track") { [weak self] in self?.session.send(.next) })
+            menu.addItem(ClosureMenuItem("Previous Track") { [weak self] in self?.session.send(.previous) })
+        }
         menu.addItem(.separator())
-        menu.addItem(item("Refresh Music Detection", #selector(refresh)))
-        menu.addItem(item("Quit Auralis", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
+        let s = settings.settings
+        menu.addItem(ClosureMenuItem("Show Artwork Widget", checked: s.artwork.enabled) { [weak self] in self?.settings.settings.artwork.enabled.toggle() })
+        if s.artwork.clickThrough || s.dock.clickThrough {
+            menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in
+                self?.settings.settings.artwork.clickThrough = false
+                self?.settings.settings.dock.clickThrough = false
+            })
+        }
+        menu.addItem(ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() })
+        menu.addItem(.separator())
+        menu.addItem(ClosureMenuItem("Refresh Music Detection") { [weak self] in self?.session.refreshAll() })
+        menu.addItem(ClosureMenuItem("Settings…", key: ",") { [weak self] in self?.openSettings() })
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Auralis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApp
+        menu.addItem(quit)
     }
+}
 
-    private func item(_ title: String, _ action: Selector, key: String = "", target: AnyObject? = nil) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.target = target ?? self
-        return item
-    }
-
-    @objc private func refresh() { session.refreshAll() }
+extension NSFont {
+    var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
 }
 
 /// `Auralis --diagnose`: starts every provider, waits, prints what each one sees, and exits.
