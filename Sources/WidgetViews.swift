@@ -77,9 +77,6 @@ extension ControlStyle {
         case .rounded, .filled: return 0.82
         }
     }
-
-    /// Circled symbols carry their own shape, so the accent tints the glyph instead of a disc behind it.
-    var isCircled: Bool { self == .rounded || self == .filled }
 }
 
 // MARK: - AppKit bridges
@@ -251,8 +248,7 @@ private struct ControlButton: View {
                 .shadow(color: .black.opacity(plain ? 0 : 0.4), radius: 3)
                 .frame(width: diameter, height: diameter)
                 .background {
-                    if let accent, !style.isCircled { Circle().fill(accent.opacity(hovered ? 1 : 0.85)) }
-                    else if plain { Circle().fill(.primary.opacity(hovered ? 0.12 : 0)) }
+                    if plain { Circle().fill(.primary.opacity(hovered ? 0.12 : 0)) }
                 }
                 .contentShape(Circle()) // Full-size click target even without a visible background.
                 .scaleEffect(hovered ? 1.08 : 1)
@@ -263,8 +259,9 @@ private struct ControlButton: View {
     }
 
     private var foreground: AnyShapeStyle {
-        if let accent, style.isCircled { return AnyShapeStyle(accent) }
-        return plain && accent == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white)
+        // The prominent button is tinted with the accent rather than sitting on an accent disc.
+        if let accent { return AnyShapeStyle(accent) }
+        return plain ? AnyShapeStyle(.primary) : AnyShapeStyle(.white)
     }
 }
 
