@@ -35,6 +35,9 @@ targets:
         CFBundleDisplayName: Auralis
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.music
+        CFBundleURLTypes:
+          - CFBundleURLName: com.alemartinez.Auralis
+            CFBundleURLSchemes: [auralis]
         NSAppleEventsUsageDescription: Auralis reads the current track and sends play, pause, next and previous commands to Spotify and Music.
         NSAudioCaptureUsageDescription: With reactive lyrics on, Auralis listens to the music app's sound to animate lyrics. It's analyzed in memory and never recorded, saved or sent anywhere.
     entitlements:

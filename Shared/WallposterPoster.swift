@@ -144,6 +144,10 @@ struct PosterView: View {
     let track: PosterTrack?
     let artwork: NSImage?
     let style: PosterStyle
+    /// Desktop widgets are tinted while the desktop isn't in use (Widget style: Automatic; macOS renders them
+    /// accented). The system then tints every fill, so an opaque paper turns pale and washes the type out: leave paper
+    /// and frame to the system's own background. The artwork keeps its colors (`fullColorInWidgets`).
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         GeometryReader { geo in poster(geo.size) }
@@ -155,8 +159,9 @@ struct PosterView: View {
         if style.artworkOnly {
             artworkOnly(size, side: l.artSide)
         } else {
+            let vibrant = renderingMode != .fullColor
             let paper = style.background.color(artwork: track?.colorHex.flatMap(NSColor.init(hex:)))
-            let ink = paper.isLight ? Color(white: 0.08) : .white
+            let ink = paper.isLight && !vibrant ? Color(white: 0.08) : .white
             ZStack {
                 if l.lines.isEmpty {
                     printed(l.artSide)
@@ -175,11 +180,11 @@ struct PosterView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(l.padding)
-            .background(Color(nsColor: paper))
+            .background(vibrant ? .clear : Color(nsColor: paper))
             .clipShape(ContainerRelativeShape())
             .padding(l.frame)
             .background {
-                if l.frame > 0 {
+                if l.frame > 0 && !vibrant {
                     ZStack {
                         Color(nsColor: style.frameColor)
                         // Light from above: the frame's inner edge sits in a little shadow.

@@ -879,16 +879,42 @@ private struct WallposterPane: View {
                 .padding(.vertical, 6)
             }
             Section {
-                Button("Refresh Widgets") { WidgetCenter.shared.reloadTimelines(ofKind: WallposterShare.kind) }
+                if placed.isEmpty {
+                    Text("No Wallposter widgets yet.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(placed.enumerated()), id: \.offset) { _, widget in
+                    let design = widget.design.map { WallposterDesigns.design($0) }
+                    LabeledContent {
+                        Button("Customize…") {
+                            NotificationCenter.default.post(name: .openWallposterEditor, object: WallposterLink.edit(design: widget.design, family: widget.family))
+                        }
+                        .disabled(widget.design == nil)
+                    } label: {
+                        Text("\(widget.family.title) — \(widget.design.map { PosterDesign.name(id: $0, design) } ?? "No design")")
+                        Text(design?.summary ?? "Choose a design in Edit “Wallposter”.")
+                    }
+                }
             } header: {
-                Text("Adding a Wallposter")
+                Text("Your Wallposters")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Note("Right-click the desktop, choose Edit Widgets, then Auralis. Add as many as you like, in any size; to change one's frame, background or typeface, right-click it and choose Edit “Wallposter”.")
+                    Note("To add one, right-click the desktop, choose Edit Widgets, then Auralis. Click a Wallposter to customize it in a window beside it. New widgets show the Default design; to give one a design of its own, right-click it, choose Edit “Wallposter” and pick New Design. Widgets can also share a saved design on purpose.")
                     Note("macOS decides when widgets redraw, so a new song can take a moment to appear. While sharing is on, the song's title, artist, album, length, player name and one copy of its artwork are kept in Auralis's app group container for the widget; nothing leaves this Mac. Turning sharing off deletes them.")
                 }
             }
         }
+        .task { await loadPlaced() }
+    }
+
+    @State private var placed: [(family: WidgetFamily, design: String?)] = []
+
+    /// The Wallposters on the desktop and in Notification Center, as WidgetKit reports them.
+    private func loadPlaced() async {
+        let widgets = await withCheckedContinuation { done in
+            WidgetCenter.shared.getCurrentConfigurations { done.resume(returning: (try? $0.get()) ?? []) }
+        }
+        placed = widgets.filter { $0.kind == WallposterShare.kind }
+            .map { ($0.family, $0.widgetConfigurationIntent(of: WallposterIntent.self)?.design?.id) }
     }
 }
 

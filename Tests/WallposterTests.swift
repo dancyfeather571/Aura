@@ -1,3 +1,4 @@
+import WidgetKit
 import XCTest
 @testable import Auralis
 
@@ -128,5 +129,139 @@ final class WallposterTests: XCTestCase {
         let decoded = Settings.decode(old)
         XCTAssertEqual(decoded.miniLayout, .vinyl)
         XCTAssertTrue(decoded.wallposterSharing)
+    }
+}
+
+final class WallposterDesignTests: XCTestCase {
+    var file: URL!
+
+    override func setUp() { file = FileManager.default.temporaryDirectory.appendingPathComponent("WallposterDesigns-\(UUID()).json") }
+    override func tearDown() { try? FileManager.default.removeItem(at: file) }
+
+    func testSavingOneDesignLeavesTheOthersAlone() throws {
+        var a = PosterDesign()
+        a.frameHex = "#5C3D2B"
+        var b = PosterDesign()
+        b.background = .black
+        let savedA = try WallposterDesigns.save(a, id: "A", to: file)
+        let savedB = try WallposterDesigns.save(b, id: "B", to: file)
+        XCTAssertEqual([savedA.number, savedB.number], [1, 2])
+        XCTAssertEqual(savedA.name, "Poster 1")
+
+        var editedA = savedA
+        editedA.frameThickness = 20
+        try WallposterDesigns.save(editedA, id: "A", to: file)
+        let all = WallposterDesigns.load(from: file)
+        XCTAssertEqual(all["A"]?.frameThickness, 20)
+        XCTAssertEqual(all["A"]?.number, 1, "Keeps its name when edited")
+        XCTAssertEqual(all["B"], savedB)
+    }
+
+    func testUnsavedDesignLooksDefaultAndOlderFilesDecode() throws {
+        XCTAssertEqual(WallposterDesigns.design("missing", from: file), PosterDesign())
+        XCTAssertEqual(WallposterDesigns.design(nil, from: file), PosterDesign())
+        try Data(#"{"X":{"number":3,"frame":false}}"#.utf8).write(to: file)
+        let x = WallposterDesigns.design("X", from: file)
+        XCTAssertFalse(x.frame)
+        XCTAssertEqual(x.typeface, .system)
+        XCTAssertEqual(x.name, "Poster 3")
+    }
+
+    func testDesignBecomesTheWidgetStyle() {
+        var d = PosterDesign()
+        d.typeface = .serif
+        d.frameHex = "#C8A57A"
+        d.frameThickness = 12.4
+        d.artworkOnly = true
+        let style = d.style
+        XCTAssertEqual(style.design, .serif)
+        XCTAssertEqual(style.frameColor.hexString, "#C8A57A")
+        XCTAssertEqual(style.frameThickness, 12)
+        XCTAssertTrue(style.artworkOnly)
+        XCTAssertEqual(d.summary, "Artwork only")
+        d.artworkOnly = false
+        XCTAssertEqual(d.summary, "Paper, Natural Oak frame, Serif")
+    }
+
+    func testUnchosenWidgetsShareOneStableDefault() async throws {
+        let query = PosterDesignQuery()
+        let first = await query.defaultResult(), second = await query.defaultResult()
+        XCTAssertEqual(first?.id, PosterDesign.defaultID, "WidgetKit asks on every read; a fresh ID each time would never stick")
+        XCTAssertEqual(first?.id, second?.id)
+        XCTAssertEqual(first?.name, "Default")
+        let suggested = try await query.suggestedEntities()
+        XCTAssertEqual(suggested.first?.id, PosterDesign.defaultID)
+        XCTAssertEqual(suggested.last?.name, "New Design")
+        XCTAssertNotEqual(suggested.last?.id, PosterDesign.defaultID)
+    }
+
+    func testDefaultDesignIsNeverNumbered() throws {
+        let saved = try WallposterDesigns.save(PosterDesign(), id: PosterDesign.defaultID, to: file)
+        XCTAssertEqual(saved.number, 0)
+        XCTAssertEqual(PosterDesign.name(id: PosterDesign.defaultID, saved), "Default")
+        XCTAssertEqual(try WallposterDesigns.save(PosterDesign(), id: "B", to: file).number, 1)
+    }
+
+    func testLinkRoundTrips() {
+        for family in WidgetFamily.posterFamilies {
+            let parsed = WallposterLink.parse(WallposterLink.edit(design: "ABC-1", family: family))
+            XCTAssertEqual(parsed?.design, "ABC-1")
+            XCTAssertEqual(parsed?.family, family)
+        }
+        XCTAssertNil(WallposterLink.parse(WallposterLink.edit(design: nil, family: .systemSmall))?.design)
+        XCTAssertNil(WallposterLink.parse(URL(string: "auralis://other/edit?design=x")!))
+        XCTAssertNil(WallposterLink.parse(URL(string: "https://wallposter/edit")!))
+    }
+
+    // MARK: Editing
+
+    func session(_ saved: @escaping (PosterDesign) -> Void = { _ in }) -> WallposterEditSession {
+        WallposterEditSession(designID: "A", original: PosterDesign(), family: .systemMedium) { saved($0) }
+    }
+
+    func testDraftChangesSaveOnlyOnDone() throws {
+        var saves: [PosterDesign] = []
+        let edit = session { saves.append($0) }
+        edit.draft.frame = false
+        edit.draft.frameHex = "#B5A06A"
+        edit.draft.frameThickness = 3
+        edit.draft.background = .artwork
+        edit.draft.typeface = .rounded
+        edit.draft.showAlbum = false
+        edit.draft.showDetails = false
+        edit.draft.artworkOnly = true
+        XCTAssertTrue(saves.isEmpty, "Previewing never saves")
+        try edit.done()
+        try edit.done()
+        XCTAssertEqual(saves.count, 1)
+        XCTAssertEqual(saves.first, edit.draft)
+        edit.cancel()
+        XCTAssertEqual(edit.draft, saves.first, "Closing after Done keeps what was saved")
+    }
+
+    func testCancelAndClosingDiscardEverything() {
+        var saves = 0
+        let edit = session { _ in saves += 1 }
+        edit.draft.background = .black
+        edit.draft.frameThickness = 24
+        edit.cancel() // Cancel, Escape and closing the window all end here.
+        XCTAssertEqual(edit.draft, PosterDesign())
+        XCTAssertEqual(saves, 0)
+    }
+
+    func testEditorOpensBesideTheWidgetAndOnScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1470, height: 920)
+        let size = CGSize(width: 860, height: 570), widget = WidgetFamily.systemLarge.posterSize
+        for click in [CGPoint(x: 200, y: 600), CGPoint(x: 1300, y: 300), CGPoint(x: 735, y: 460)] {
+            let frame = WallposterEditorController.frame(size: size, click: click, widget: widget, in: screen)
+            XCTAssertTrue(screen.contains(frame), "\(click)")
+            // Wherever on the widget the click was, the widget lies within a widget's size of it.
+            let widgetReach = CGRect(x: click.x - widget.width, y: click.y - widget.height, width: widget.width * 2, height: widget.height * 2)
+            if click.x < 400 || click.x > 1100 {
+                XCTAssertTrue(frame.maxX <= click.x - widget.width || frame.minX >= click.x + widget.width, "Clear of the widget: \(click) \(frame)")
+            }
+        }
+        let centered = WallposterEditorController.frame(size: size, click: nil, widget: widget, in: screen)
+        XCTAssertEqual(centered.midX, screen.midX, accuracy: 1)
     }
 }

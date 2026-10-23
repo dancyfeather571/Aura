@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WidgetKit
 
 @main
 enum AuralisMain {
@@ -13,6 +14,8 @@ enum AuralisMain {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: AppCoordinator?
+    /// Links that arrived before launch finished (a widget click that launched Auralis).
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return } // Unit-test host.
@@ -20,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--listen") { return Diagnostics.listenAndExit(CommandLine.arguments.dropFirst(i + 1)) }
         coordinator = AppCoordinator()
         coordinator?.start()
+        pendingURLs.forEach { coordinator?.open($0, click: NSEvent.mouseLocation) }
+        pendingURLs = []
     }
 
     /// Launching Auralis again (Finder, Spotlight) opens Settings: the way back if the menu bar icon is hidden.
@@ -29,6 +34,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { coordinator?.dockMenu() }
+
+    /// `auralis://wallposter/edit?…`: a Wallposter widget was clicked.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let coordinator else { return pendingURLs += urls }
+        urls.forEach { coordinator.open($0, click: NSEvent.mouseLocation) }
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         coordinator?.stop()
@@ -51,6 +62,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var unified: UnifiedPlayerController?
     private var notifications: SongNotificationController?
     private var wallposter: WallposterPublisher?
+    private var wallposterEditor: WallposterEditorController?
 
     func start() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -95,6 +107,10 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         }
         notifications = SongNotificationController(store: settings, session: session, notch: notch)
         wallposter = WallposterPublisher(store: settings, session: session)
+        wallposterEditor = WallposterEditorController(session: session)
+        NotificationCenter.default.addObserver(forName: .openWallposterEditor, object: nil, queue: .main) { [weak self] note in
+            (note.object as? URL).map { self?.open($0, click: nil) }
+        }
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
         shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
         settings.observe { [weak self] old, new in
@@ -136,6 +152,17 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         } else {
             settings.settings.artwork.enabled = false
         }
+    }
+
+    /// A Wallposter's design in the editor, beside the widget when `click` is where it was clicked. A widget without
+    /// a design (one from before designs existed, until it's edited) opens the Wallposter settings instead.
+    func open(_ url: URL, click: NSPoint?) {
+        guard let link = WallposterLink.parse(url) else { return }
+        guard let design = link.design else {
+            UserDefaults.standard.set(SettingsPane.wallposter.rawValue, forKey: SettingsPane.storageKey)
+            return openSettings()
+        }
+        wallposterEditor?.open(designID: design, family: link.family, click: click)
     }
 
     /// Fullscreen on the Edge Lyrics display.
@@ -249,8 +276,15 @@ enum Diagnostics {
         session.start()
         let args = CommandLine.arguments
         let command = args.firstIndex(of: "--send").flatMap { args.indices.contains($0 + 1) ? PlaybackCommand(rawValue: args[$0 + 1]) : nil }
+        var widgets = "unknown"
+        WidgetCenter.shared.getCurrentConfigurations { result in
+            let found = ((try? result.get()) ?? []).filter { $0.kind == WallposterShare.kind }
+            widgets = found.isEmpty ? "none" : found.map {
+                "\($0.family.title) design=\($0.widgetConfigurationIntent(of: WallposterIntent.self)?.design?.id ?? "∅")"
+            }.joined(separator: ", ")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
-            guard let command else { print(report(session)); exit(0) }
+            guard let command else { print(report(session) + "\nWallposter widgets: \(widgets)"); exit(0) }
             print("Before: \(session.current?.title ?? "none") playing=\(session.current?.isPlaying ?? false)")
             print("Sending \(command.rawValue) to \(session.current?.appName ?? "nothing")")
             session.send(command)
