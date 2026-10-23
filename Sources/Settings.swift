@@ -284,6 +284,8 @@ struct Settings: Codable, Equatable {
     var lyricsFontSize = 17.0
     /// Look lyrics up on LRCLIB (sends title, artist, album and duration). Off: only lyrics already on this Mac.
     var lyricsOnline = false
+    /// For Apple Music playback, use the word-timed lyrics Music has already downloaded (read from its cache).
+    var lyricsAppleMusicCache = true
     var lyricsInMiniPlayer = false
     var lyricsInNotch = false
     // Lyrics Window look

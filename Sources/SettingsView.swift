@@ -1051,14 +1051,19 @@ private struct LyricsPane: View {
             Toggle("Current line under the Mini Player", isOn: $store.settings.lyricsInMiniPlayer)
             Toggle("Current line in the open Dynamic Notch", isOn: $store.settings.lyricsInNotch)
             LabeledContent("This song", value: Self.describe(session.lyrics.state))
+            if s.lyricsAppleMusicCache, let apple = session.lyrics.appleMusic, apple != "Used" {
+                LabeledContent("Apple Music lyrics", value: apple)
+            }
         }
         Section {
+            Toggle("Use Apple Music's own lyrics when available", isOn: $store.settings.lyricsAppleMusicCache)
             Toggle("Look up lyrics online (LRCLIB)", isOn: $store.settings.lyricsOnline)
         } header: {
             Text("Where lyrics come from")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Note("Without online lookup, Auralis only uses lyrics already on this Mac: a .lrc file next to a song file in Music (timed), or lyrics saved in Music's Get Info (timed if written in LRC format). Apple Music and Spotify don't share their own lyrics with other apps, so streamed songs usually need online lookup.")
+                Note("Apple Music's own lyrics: for songs playing in Music, Auralis reads the word-timed lyrics Music has already downloaded, from Music's cache on this Mac. Nothing is sent anywhere and no account information is read. Only songs Music has fetched lyrics for are there, and the cache's format is private to Apple and could change with a macOS update; when they're not there, Auralis uses the sources below.")
+                Note("Without online lookup, Auralis only uses lyrics already on this Mac: a .lrc file next to a song file in Music (timed), or lyrics saved in Music's Get Info (timed if written in LRC format). Spotify and browsers don't share their lyrics with other apps, so their songs (and Apple Music songs Music hasn't fetched lyrics for) need online lookup.")
                 Note("Online lookup sends the song's title, artist, album and length to lrclib.net, a free, community-run lyrics database with an open API. Its lyrics are contributed by users and aren't licensed from music publishers, so they can be missing, mistimed or wrong.")
             }
         }
@@ -1149,7 +1154,7 @@ private struct LyricsPane: View {
         switch state {
         case .off: return "Lyrics are off"
         case .loading: return "Looking…"
-        case .synced(_, let source): return "Timed lyrics from \(source) (\(state.timing ?? ""))"
+        case .synced(_, let source): return "\(source): \(state.hasWordTiming ? "Word Timing" : "Line Timing")"
         case .plain(_, let source): return "Lyrics from \(source) (not timed)"
         case .instrumental(let source): return "Instrumental (\(source))"
         case .unavailable: return "None found"

@@ -104,10 +104,10 @@ final class LyricsTests: XCTestCase {
     func testWithoutOnlineLookupStreamedSongsAreClearlyUnavailable() async {
         let spotify = PlaybackSnapshot(provider: .spotify, appName: "Spotify", title: "T", artist: "A", album: nil,
                                        isPlaying: true, duration: 100, elapsed: 0)
-        guard case .unavailable(let reason) = await LyricsService.lookup(spotify, music: nil, online: false) else { return XCTFail() }
+        guard case .unavailable(let reason) = await LyricsService.lookup(spotify, music: nil, online: false).0 else { return XCTFail() }
         XCTAssertTrue(reason.contains("online lookup"))
         let demo = PlaybackSnapshot(provider: .demo, appName: "Demo", title: "T", artist: "A", album: nil, isPlaying: true, duration: 200, elapsed: 0)
-        guard case .synced(let lines, "Demo") = await LyricsService.lookup(demo, music: nil, online: false) else { return XCTFail() }
+        guard case .synced(let lines, "Demo") = await LyricsService.lookup(demo, music: nil, online: false).0 else { return XCTFail() }
         XCTAssertGreaterThan(lines.count, 10)
     }
 

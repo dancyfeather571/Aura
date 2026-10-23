@@ -76,6 +76,16 @@ enum LyricsState: Equatable {
         }
     }
 
+    var isSynced: Bool {
+        guard case .synced = self else { return false }
+        return true
+    }
+
+    var hasWordTiming: Bool {
+        guard case .synced(let lines, _) = self else { return false }
+        return lines.contains(where: \.hasWordTiming)
+    }
+
     /// What the timing really is, so a line-timed sweep is never passed off as following the words.
     var timing: String? {
         guard case .synced(let lines, _) = self else { return nil }
@@ -141,6 +151,8 @@ final class LyricTimingDiagnostics {
 @Observable
 final class LyricsModel {
     var state = LyricsState.off
+    /// For Apple Music playback with the cache source on: whether Music's own lyrics were used, and if not, why.
+    var appleMusic: String?
     /// Settings' lyric offset in milliseconds, kept here so every display (Lyrics Window, Edge Lyrics, Mini Player,
     /// notch) shifts by the same amount.
     var offset = 0.0
@@ -330,8 +342,9 @@ final class LyricsService {
         session.lyrics.offset = store.settings.lyricsOffset
         store.observe { [weak self] old, new in
             if old.lyricsOffset != new.lyricsOffset { session.lyrics.offset = new.lyricsOffset }
-            guard let self, old.lyricsWanted != new.lyricsWanted || old.lyricsOnline != new.lyricsOnline else { return }
-            if old.lyricsOnline != new.lyricsOnline { self.cache.removeAll() }
+            guard let self, old.lyricsWanted != new.lyricsWanted || old.lyricsOnline != new.lyricsOnline
+                    || old.lyricsAppleMusicCache != new.lyricsAppleMusicCache else { return }
+            if old.lyricsOnline != new.lyricsOnline || old.lyricsAppleMusicCache != new.lyricsAppleMusicCache { self.cache.removeAll() }
             self.key = nil
             self.refresh()
         }
@@ -377,44 +390,93 @@ final class LyricsService {
         guard key != self.key else { return }
         self.key = key
         task?.cancel()
+        let appleCache = store.settings.lyricsAppleMusicCache
         if let cached = cache[key] { model.state = cached; return }
         model.state = .loading
+        model.appleMusic = nil
         let online = store.settings.lyricsOnline
         let music = session.provider(.appleMusic) as? ScriptableAppProvider
         task = Task { @MainActor [weak self] in
-            let state = await Self.lookup(snapshot, music: music, online: online)
+            let (state, apple) = await Self.lookup(snapshot, music: music, online: online, appleCache: appleCache)
             guard let self, !Task.isCancelled, self.key == key else { return }
-            if case .failed = state {} else {
-                if self.cache.count > 100 { self.cache.removeAll() }
-                self.cache[key] = state
+            self.publish(state, apple: apple, key: key)
+            // Music may save a song's lyrics a moment after it starts; look again a couple of times, quietly,
+            // and switch over if they turn up. The fallback stays on screen meanwhile.
+            guard apple == .notCached, let track = Self.appleTrack(snapshot) else { return }
+            for delay in [4.0, 12.0] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, self.key == key else { return }
+                if case .found(let found) = await AppleMusicLyricsCache.shared.lyrics(for: track),
+                   found.hasWordTiming || !self.session.lyrics.state.isSynced {
+                    self.publish(found, apple: .found(found), key: key)
+                    return
+                }
             }
-            self.session.lyrics.state = state
         }
     }
 
+    private func publish(_ state: LyricsState, apple: AppleMusicLyricsCache.Result?, key: String) {
+        if case .failed = state {} else {
+            if cache.count > 100 { cache.removeAll() }
+            cache[key] = state
+        }
+        session.lyrics.state = state
+        session.lyrics.appleMusic = apple.map { Self.describe($0, using: state) }
+    }
+
+    static func describe(_ apple: AppleMusicLyricsCache.Result, using state: LyricsState) -> String {
+        let fallback = state.source.map { "using \($0)" } ?? "no other lyrics found"
+        switch apple {
+        case .found: return "Used"
+        case .notCached: return "Not in Music's lyrics cache for this song; \(fallback)"
+        case .unavailable(let reason): return "\(reason) Unavailable; \(fallback)"
+        }
+    }
+
+    /// What Music's cache is matched against: the song as Music itself reports it.
+    static func appleTrack(_ snapshot: PlaybackSnapshot) -> AppleMusicLyricsCache.Track? {
+        guard snapshot.appBundleID == ScriptableApp.appleMusic.bundleID, let title = snapshot.title, let artist = snapshot.artist,
+              let album = snapshot.album, let duration = snapshot.duration else { return nil }
+        return AppleMusicLyricsCache.Track(title: title, artist: artist, album: album, duration: duration)
+    }
+
+    /// Best lyrics for `snapshot`. For Apple Music playback: Music's own word-timed lyrics (from its cache), then
+    /// word-timed LRC on this Mac, then Music's line-timed lyrics, then other local lyrics, then LRCLIB. Other
+    /// sources: LRCLIB. The second value says what Music's cache had, when it was asked.
     @MainActor
-    static func lookup(_ snapshot: PlaybackSnapshot, music: ScriptableAppProvider?, online: Bool) async -> LyricsState {
-        if snapshot.provider == .demo { return .synced(DemoLyrics.lines(for: snapshot), source: "Demo") }
+    static func lookup(_ snapshot: PlaybackSnapshot, music: ScriptableAppProvider?, online: Bool, appleCache: Bool = false,
+                       cache: AppleMusicLyricsCache = .shared) async -> (LyricsState, AppleMusicLyricsCache.Result?) {
+        if snapshot.provider == .demo { return (.synced(DemoLyrics.lines(for: snapshot), source: "Demo"), nil) }
         let fromMusic = snapshot.appBundleID == ScriptableApp.appleMusic.bundleID
+        var apple: AppleMusicLyricsCache.Result?
+        if appleCache, let track = appleTrack(snapshot) {
+            let result = await cache.lyrics(for: track)
+            apple = result
+            if case .found(let state) = result, state.hasWordTiming { return (state, apple) }
+        }
+        var local: LyricsState?
         if fromMusic, let music, let title = snapshot.title {
             let (embedded, path) = await music.localLyrics(title: title)
             if let path {
                 let lrc = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("lrc")
                 if let text = try? String(contentsOf: lrc, encoding: .utf8), case let lines = LRC.parse(text), lines.count >= 2 {
-                    return .synced(lines, source: "Local .lrc file")
+                    local = .synced(lines, source: "Local .lrc file")
                 }
             }
-            if let embedded {
+            if local == nil, let embedded {
                 let lines = LRC.parse(embedded)
-                return lines.count >= 2 ? .synced(lines, source: "Embedded in Music") : .plain(embedded, source: "Embedded in Music")
+                local = lines.count >= 2 ? .synced(lines, source: "Embedded in Music") : .plain(embedded, source: "Embedded in Music")
             }
         }
-        if online { return await LRCLIB.lookup(snapshot) }
+        if let local, local.hasWordTiming { return (local, apple) }
+        if case .found(let state) = apple { return (state, apple) }
+        if let local { return (local, apple) }
+        if online { return (await LRCLIB.lookup(snapshot), apple) }
         switch fromMusic {
         case true:
-            return .unavailable("Music only shares lyrics saved with your own files, and this song has none. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications.")
+            return (.unavailable("Music has no lyrics for this song in its cache or saved with the file. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications."), apple)
         case false:
-            return .unavailable("\(snapshot.appName) doesn't share lyrics with other apps. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications.")
+            return (.unavailable("\(snapshot.appName) doesn't share lyrics with other apps. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications."), apple)
         }
     }
 }

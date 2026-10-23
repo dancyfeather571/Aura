@@ -79,8 +79,18 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 - **Audio-reactive visualizer.** On macOS 14.2+, Core Audio process taps (`AudioHardwareCreateProcessTap`) can read a
   player's output. They need the "System Audio Recording" permission, so they belong behind an explicit toggle. The
   decorative mode comes first.
-- **Lyrics.** Apple Music and Spotify license their lyrics (Musixmatch, LyricFind) and share them with no other app;
-  their private endpoints aren't used. Music's AppleScript `lyrics` is empty for streamed tracks; it has lyrics saved in
+- **Apple Music lyrics (Music's cache).** For songs playing in Music, `AppleMusicLyricsCache` reads the word-timed
+  TTML Music already downloaded: `~/Library/Caches/com.apple.Music/Cache.db` (opened read-only) rows whose request is
+  `syllable-lyrics`, bodies inline or in `fsCachedData/`. Every word has a begin and end; background vocals (`x-bg`)
+  are skipped. Match = same title, artist and album (folded) and duration within 2 s, else rejected. Each cache row
+  is decoded once (indexed by `entry_ID`); evicted rows are dropped. No network, no account data, no new permission
+  (Auralis isn't sandboxed). Verified on macOS 27.0.1 / Music 1.7: 3 of 3 songs played were cached; for "Breathe"
+  Apple's line times were within 0.09 s (median) of LRCLIB's. The format is private and undocumented, so it may break
+  with an update; it falls back to the other sources and says why. Not App Store compatible (sandbox), and using
+  Apple's licensed lyrics in a distributed app needs legal review. The researched alternative (lyric-player) drives
+  music.apple.com's MusicKit with the user's signed-in session: a private, authenticated endpoint, not used.
+- **Lyrics.** Spotify licenses its lyrics (Musixmatch) and shares them with no other app; private endpoints aren't
+  used. Music's AppleScript `lyrics` is empty for streamed tracks; it has lyrics saved in
   Get Info for your own files, and Auralis also reads a `.lrc` file beside a local track. Online lookup uses LRCLIB
   (lrclib.net): free, open, documented API (no key, a User-Agent requested), timed LRC. Its lyrics are user-contributed
   and not licensed from publishers, so it's an explicit opt-in that discloses what's sent; a commercial release would
