@@ -391,7 +391,7 @@ final class DockWidgetController: WidgetWindowController {
 
     init(store: SettingsStore, session: MusicSessionManager) {
         super.init(name: "Dock Companion", store: store, session: session, settingsPath: \.dock, margin: 14)
-        setContent(DockWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin))
+        setContent(DockWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin).marqueeScope(store))
         // Apps launching or quitting change the Dock's length.
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {

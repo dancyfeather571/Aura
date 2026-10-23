@@ -103,11 +103,14 @@ struct MiniPlayerView: View {
 
     var body: some View {
         let s = store.settings
-        if s.miniLayout == .square {
-            ArtworkWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin)
-        } else {
-            card(s, MiniPlayerMetrics(s))
+        Group {
+            if s.miniLayout == .square {
+                ArtworkWidgetView(session: session, store: store, ui: ui, actions: actions, margin: margin)
+            } else {
+                card(s, MiniPlayerMetrics(s))
+            }
         }
+        .marqueeScope(store)
     }
 
     private func card(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {
@@ -216,9 +219,10 @@ struct MiniPlayerView: View {
         let current = session.current
         return HStack(spacing: m.pad) {
             artwork(m.art, radius: max(3, min(m.radius, m.art / 2) - m.pad / 2))
-            (Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(m.type.title)
-                + Text("  " + (current.map { $0.artist ?? $0.appName } ?? "Auralis")).font(m.type.artist).foregroundColor(.secondary))
-                .lineLimit(1)
+            let title = current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing"
+            let artist = current.map { $0.artist ?? $0.appName } ?? "Auralis"
+            MarqueeText(Text(title).font(m.type.title) + Text("  " + artist).font(m.type.artist).foregroundColor(.secondary),
+                        key: title + artist)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)
             if inlinePlacement(s) == .inline {
@@ -340,8 +344,8 @@ struct MiniPlayerView: View {
         let current = session.current
         return HStack(spacing: 6) {
             VStack(alignment: alignment, spacing: 1) {
-                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(m.type.title).lineLimit(1)
-                Text(current.map { $0.artist ?? $0.appName } ?? "Auralis").font(m.type.artist).foregroundStyle(.secondary).lineLimit(1)
+                MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing", font: m.type.title)
+                MarqueeText(current.map { $0.artist ?? $0.appName } ?? "Auralis", font: m.type.artist).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(alignment == .center ? .center : .leading)
             if let s, inlinePlacement(s) == .inline {

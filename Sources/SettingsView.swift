@@ -1150,6 +1150,7 @@ private struct AppearancePane: View {
                 }
                 Toggle("Bold titles", isOn: $store.settings.boldTitles)
             }
+            ScrollingTextSection(store: store)
             Section {
                 SliderRow(title: "Animation speed", value: $store.settings.animationSpeed, range: 0.5...2, step: 0.25,
                           format: { String(format: "%.2g×", $0) })
@@ -1186,6 +1187,59 @@ private struct AppearancePane: View {
     }
 
     @State private var confirmReset = false
+}
+
+/// Settings for long titles and artists, with a live preview on sample metadata that doesn't fit.
+private struct ScrollingTextSection: View {
+    @Bindable var store: SettingsStore
+
+    var body: some View {
+        let m = store.settings.marquee
+        Section {
+            Toggle("Scroll titles and artists that don't fit", isOn: $store.settings.marquee.enabled)
+            if m.enabled {
+                VStack(alignment: .leading, spacing: 2) {
+                    MarqueeText("Pensamientos Intrusivos (Extended Version) – Live from the Hollywood Bowl", font: .system(size: 13, weight: .semibold))
+                    MarqueeText("Kali Uchis, Tyler, The Creator & Rico Nasty", font: .system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(width: 200, alignment: .leading)
+                .padding(.vertical, 8).padding(.horizontal, 12)
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .frame(maxWidth: .infinity)
+                .marqueeScope(store)
+                Picker("Style", selection: $store.settings.marquee.style) {
+                    Text("Pause, scroll, pause").tag(MarqueeStyle.pauseScroll)
+                    Text("Bounce back and forth").tag(MarqueeStyle.bounce)
+                    Text("Continuous loop").tag(MarqueeStyle.loop)
+                    Text("Continuous loop with faded edges").tag(MarqueeStyle.fadeLoop)
+                }
+                Picker("Direction", selection: $store.settings.marquee.direction) {
+                    Text("Left").tag(MarqueeDirection.left)
+                    Text("Right").tag(MarqueeDirection.right)
+                }
+                .pickerStyle(.segmented)
+                Picker("Title and artist", selection: $store.settings.marquee.synced) {
+                    Text("In sync").tag(true)
+                    Text("Independent").tag(false)
+                }
+                .pickerStyle(.segmented)
+                SliderRow(title: "Speed", value: $store.settings.marquee.speed, range: MarqueeSettings.speedRange, step: 5,
+                          format: { "\(Int($0)) pt/s" })
+                SliderRow(title: "Start delay", value: $store.settings.marquee.startDelay, range: MarqueeSettings.delayRange, step: 0.5,
+                          format: { String(format: "%.1f s", $0) })
+                if m.style == .pauseScroll || m.style == .bounce {
+                    SliderRow(title: "Pause at each end", value: $store.settings.marquee.pause, range: MarqueeSettings.pauseRange, step: 0.5,
+                              format: { String(format: "%.1f s", $0) })
+                }
+            }
+        } header: {
+            Text("Scrolling text")
+        } footer: {
+            Note(m.enabled
+                 ? "Only lines that don't fit move; the rest stay still. Used by the Mini Player, Dock companion, desktop item, menu bar and Dynamic Notch. With Reduce Motion on (System Settings › Accessibility › Display), long lines truncate instead."
+                 : "Long titles and artists are shortened with “…”.")
+        }
+    }
 }
 
 private extension ControlStyle {

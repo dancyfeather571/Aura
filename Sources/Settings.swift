@@ -150,6 +150,8 @@ struct Settings: Codable, Equatable {
     var artworkShowImage = true
     var textPlacement = TextPlacement.overlay
     var controlsMode = ControlsMode.hover
+    /// Scrolling for title and artist lines that don't fit (Mini Player, Dock companion, desktop item, menu bar, notch).
+    var marquee = MarqueeSettings()
     /// `artwork.placement` and `artworkSize` always belong to the current mode; change it with `setMiniMode`.
     var miniMode = MiniPlayerMode.floating
     var miniParked = ParkedLayout()

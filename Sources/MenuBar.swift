@@ -179,6 +179,7 @@ struct MenuBarPlayerView: View {
         .padding(.horizontal, MenuBarController.padding)
         .fixedSize()
         .frame(maxHeight: .infinity)
+        .marqueeScope(store)
     }
 
     @ViewBuilder
@@ -190,13 +191,14 @@ struct MenuBarPlayerView: View {
         Group {
             if expanded {
                 VStack(alignment: .leading, spacing: -1) {
-                    Text(title).font(.system(size: 11, weight: type.titleWeight, design: type.design))
-                    if let artist { Text(artist).font(.system(size: 9.5, design: type.design)).foregroundStyle(artistStyle) }
+                    MarqueeText(title, font: .system(size: 11, weight: type.titleWeight, design: type.design))
+                    if let artist { MarqueeText(artist, font: .system(size: 9.5, design: type.design)).foregroundStyle(artistStyle) }
                 }
             } else {
                 // One line; the artist is dimmed so the title stays easy to pick out.
-                (Text(title).font(.system(size: 13, weight: type.titleWeight == .regular ? .regular : .medium, design: type.design))
-                 + Text(artist.map { "  \($0)" } ?? "").font(.system(size: 12, design: type.design)).foregroundStyle(artistStyle))
+                MarqueeText(Text(title).font(.system(size: 13, weight: type.titleWeight == .regular ? .regular : .medium, design: type.design))
+                            + Text(artist.map { "  \($0)" } ?? "").font(.system(size: 12, design: type.design)).foregroundStyle(artistStyle),
+                            key: title + (artist ?? ""))
             }
         }
         .lineLimit(1)

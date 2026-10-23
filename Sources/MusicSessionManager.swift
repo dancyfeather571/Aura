@@ -147,7 +147,9 @@ final class DemoProvider: MusicProvider {
     var onStatus: ((ProviderStatus) -> Void)?
 
     private let tracks: [(title: String, artist: String, album: String, colors: [NSColor])] = [
-        ("Midnight Signal", "Auralis Demo", "Demo Mode", [.systemIndigo, .systemPink]),
+        // Long on purpose: shows truncation and scrolling text.
+        ("Midnight Signal (Extended Night Drive Version) – Live at the Glass Pavilion", "Auralis Demo Ensemble, The Night Owls & Friends",
+         "Demo Mode", [.systemIndigo, .systemPink]),
         ("Glass Horizon", "Auralis Demo", "Demo Mode", [.systemTeal, .systemBlue]),
         ("Amber Static", "Auralis Demo", "Demo Mode", [.systemOrange, .systemRed]),
     ]

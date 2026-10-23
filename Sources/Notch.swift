@@ -185,6 +185,7 @@ struct NotchView: View {
         .environment(\.colorScheme, .dark)
         .animation(s.notchAnimation, value: phase)
         .animation(s.notchAnimation, value: size)
+        .marqueeScope(store)
     }
 
     // MARK: Compact: song info either side of the camera
@@ -210,14 +211,14 @@ struct NotchView: View {
                 } else if s.notchShowArtwork {
                     artwork(side: h - 10, radius: 5)
                 }
-                if let left { Text(left).font(.system(size: 12, weight: type.titleWeight, design: type.design)).lineLimit(1) }
+                if let left { MarqueeText(left, font: .system(size: 12, weight: type.titleWeight, design: type.design)) }
             }
             .padding(.leading, 4)
             .frame(width: wing, alignment: .leading)
             Color.clear.frame(width: g.notchWidth)
             HStack(spacing: 6) {
                 if let right {
-                    Text(right).font(.system(size: 12, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                    MarqueeText(right, font: .system(size: 12, design: type.design)).foregroundStyle(.secondary)
                 }
                 if current != nil {
                     InlineVisualizer(settings: s.notchVisualizer, store: store, session: session, height: min(14, h * 0.42),
@@ -242,10 +243,10 @@ struct NotchView: View {
             HStack(spacing: 12) {
                 if s.notchShowArtwork { artwork(side: 64, radius: 12) }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing")
-                        .font(.system(size: 15, weight: type.titleWeight, design: type.design)).lineLimit(1)
-                    Text(current.map { $0.artist ?? $0.appName } ?? "Play music in Spotify, Music or a browser")
-                        .font(.system(size: 12, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                    MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing",
+                                font: .system(size: 15, weight: type.titleWeight, design: type.design))
+                    MarqueeText(current.map { $0.artist ?? $0.appName } ?? "Play music in Spotify, Music or a browser",
+                                font: .system(size: 12, design: type.design)).foregroundStyle(.secondary)
                     if s.lyricsInNotch {
                         CurrentLyricLine(session: session, font: .system(size: 12, weight: .medium, design: type.design))
                             .foregroundStyle(.white.opacity(0.85))
@@ -277,8 +278,8 @@ struct NotchView: View {
             HStack(spacing: 10) {
                 artwork(side: 38, radius: 8)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(current.map { $0.title ?? "Unknown title" } ?? "").font(.system(size: 13, weight: type.titleWeight, design: type.design)).lineLimit(1)
-                    Text(current.map { $0.artist ?? $0.appName } ?? "").font(.system(size: 11, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                    MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "", font: .system(size: 13, weight: type.titleWeight, design: type.design))
+                    MarqueeText(current.map { $0.artist ?? $0.appName } ?? "", font: .system(size: 11, design: type.design)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 InlineVisualizer(settings: s.notchVisualizer, store: store, session: session, height: 14,

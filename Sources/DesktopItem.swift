@@ -299,6 +299,7 @@ struct DesktopItemView: View {
         }
         .padding(margin)
         .animation(store.settings.animation(0.2), value: ui.hovering)
+        .marqueeScope(store)
     }
 
     private var icon: some View {
@@ -362,9 +363,9 @@ struct DesktopItemView: View {
                 case .title: Text(title).lineLimit(2)
                 case .artist: Text(artist).lineLimit(2)
                 case .both, .hidden:
-                    Text(title).lineLimit(1)
+                    MarqueeText(title, font: .system(size: o.textSize, weight: .semibold))
                     // Like Finder's item info line ("118 GB free") when that View Option is on.
-                    Text(artist).lineLimit(1).opacity(o.showItemInfo ? 1 : 0.85)
+                    MarqueeText(artist, font: .system(size: o.textSize, weight: .semibold)).opacity(o.showItemInfo ? 1 : 0.85)
                 }
             }
             .font(.system(size: o.textSize, weight: .semibold))

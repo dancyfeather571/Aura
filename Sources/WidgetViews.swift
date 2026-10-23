@@ -573,8 +573,8 @@ struct ArtworkWidgetView: View {
         VStack {
             Spacer()
             VStack(alignment: .leading, spacing: 2) {
-                Text(current.title ?? "Unknown title").font(type.title).lineLimit(1)
-                if let artist = current.artist { Text(artist).font(type.artist).opacity(0.75).lineLimit(1) }
+                MarqueeText(current.title ?? "Unknown title", font: type.title)
+                if let artist = current.artist { MarqueeText(artist, font: type.artist).opacity(0.75) }
             }
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.4), radius: 3)
@@ -588,8 +588,8 @@ struct ArtworkWidgetView: View {
 
     private func belowText(_ current: PlaybackSnapshot?, type: Typography) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(current?.title ?? "Nothing Playing").font(type.title).lineLimit(1)
-            Text(current?.artist ?? " ").font(type.artist).foregroundStyle(.secondary).lineLimit(1)
+            MarqueeText(current?.title ?? "Nothing Playing", font: type.title)
+            MarqueeText(current?.artist ?? " ", font: type.artist).foregroundStyle(.secondary)
         }
         .foregroundStyle(.primary)
         .shadow(color: .black.opacity(0.35), radius: 2)
@@ -626,9 +626,9 @@ struct DockWidgetView: View {
                     .allowsHitTesting(false)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing").font(type.title).lineLimit(1)
+                MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing", font: type.title)
                 if s.dockShowArtist {
-                    Text(current.map { $0.artist ?? $0.appName } ?? "Auralis").font(type.artist).foregroundStyle(.secondary).lineLimit(1)
+                    MarqueeText(current.map { $0.artist ?? $0.appName } ?? "Auralis", font: type.artist).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
