@@ -480,6 +480,9 @@ struct ArtworkWidgetView: View {
             ZStack {
                 cover(s, type: type, side: side)
                     .allowsHitTesting(false)
+                if s.animatedArtwork && s.artworkShowImage {
+                    MotionCover(session: session, shape: .square, pixels: side * displayScale).frame(width: side, height: side)
+                }
                 VisualizerBackdrop(settings: s.miniVisualizer, placement: s.miniVisualizer.placement(inlineSupported: false),
                                    store: store, session: session, stripHeight: side * 0.16, inset: 10)
                 if s.textPlacement == .overlay, s.artworkShowImage, let current {

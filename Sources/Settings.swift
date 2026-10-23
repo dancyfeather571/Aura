@@ -298,6 +298,8 @@ struct Settings: Codable, Equatable {
     var notchColor = VisualizerColor.artwork
     var notchHex = "#FF5E7E"
     var notchArtworkGlow = true
+    /// Apple Music's animated album covers in the Mini Player and Unified Player, when Music has them cached.
+    var animatedArtwork = false
     var notchHaptics = false
     var notchOverFullScreen = false
 

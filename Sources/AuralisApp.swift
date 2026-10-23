@@ -58,6 +58,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var menuBar: MenuBarController?
     private var notch: NotchController?
     private var lyrics: LyricsService?
+    private var motionArtwork: MotionArtworkService?
     private var edgeLyrics: EdgeLyricsController?
     private var unified: UnifiedPlayerController?
     private var notifications: SongNotificationController?
@@ -88,6 +89,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         }, toggleMiniPlayer: { [weak self] in self?.toggleMiniPlayer() })
         notch = NotchController(store: settings, session: session)
         lyrics = LyricsService(store: settings, session: session)
+        motionArtwork = MotionArtworkService(store: settings, session: session)
         edgeLyrics = EdgeLyricsController(store: settings, session: session)
         edgeLyrics?.openSettings = { [weak self] in
             UserDefaults.standard.set(SettingsPane.edgeLyrics.rawValue, forKey: SettingsPane.storageKey)

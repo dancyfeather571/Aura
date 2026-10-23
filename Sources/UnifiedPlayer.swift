@@ -52,6 +52,8 @@ struct UnifiedPlayerView: View {
     let store: SettingsStore
     let exit: () -> Void
     @Environment(\.displayScale) private var displayScale
+    /// The track whose portrait motion cover has a frame on screen: the artwork reshapes for it only then.
+    @State private var portraitTrack: String?
 
     var body: some View {
         let s = store.settings
@@ -112,7 +114,7 @@ struct UnifiedPlayerView: View {
         }
         if stacked {
             HStack(spacing: m.pad * 0.6) {
-                artwork(m.artwork)
+                artwork(m.artwork, portrait: false)
                 VStack(alignment: .leading, spacing: 12) {
                     caption
                     transport.frame(maxWidth: 520)
@@ -121,7 +123,7 @@ struct UnifiedPlayerView: View {
             }
         } else {
             VStack(spacing: m.pad * 0.5) {
-                artwork(m.artwork)
+                artwork(m.artwork, portrait: true)
                 caption.frame(width: max(m.artwork, 280))
                 transport.frame(width: max(m.artwork, 280))
             }
@@ -129,8 +131,15 @@ struct UnifiedPlayerView: View {
         }
     }
 
-    private func artwork(_ side: CGFloat) -> some View {
-        ZStack {
+    /// With `portrait` (side by side, where there's height to spare) a 3:4 motion cover is preferred: the square slot
+    /// narrows to it once its first frame is up, and widens back for the next song. Otherwise the square one plays.
+    private func artwork(_ side: CGFloat, portrait: Bool) -> some View {
+        let s = store.settings
+        let trackID = session.current?.trackID
+        let tall = portrait && s.animatedArtwork && session.motion.artwork(for: session.current)?.tall != nil
+        let narrow = tall && trackID != nil && portraitTrack == trackID
+        let width = (side * 0.75).rounded()
+        return ZStack {
             if let image = session.artwork(side: side, scale: displayScale) {
                 Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                     .id(session.current?.artworkKey)
@@ -139,8 +148,15 @@ struct UnifiedPlayerView: View {
                 Rectangle().fill(.white.opacity(0.08))
                 Image(systemName: "music.note").font(.system(size: side * 0.36, weight: .light)).foregroundStyle(.secondary)
             }
+            if tall {
+                MotionCover(session: session, shape: .tall, pixels: width * displayScale) { ready in portraitTrack = ready ? trackID : nil }
+                    .frame(width: width, height: side)
+            } else if s.animatedArtwork {
+                MotionCover(session: session, shape: .square, pixels: side * displayScale)
+            }
         }
-        .frame(width: side, height: side)
+        .frame(width: narrow ? width : side, height: side)
+        .animation(s.animation(0.35), value: narrow)
         .clipShape(RoundedRectangle(cornerRadius: side * 0.05, style: .continuous))
         .shadow(color: .black.opacity(0.45), radius: side * 0.06, y: side * 0.02)
         .allowsHitTesting(false)

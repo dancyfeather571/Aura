@@ -753,6 +753,10 @@ private struct MiniPlayerPane: View {
             if layout.hasProgress {
                 Toggle("Show progress", isOn: $store.settings.miniShowProgress)
             }
+            if layout != .simple && layout.disc == nil {
+                Toggle("Animated album artwork", isOn: $store.settings.animatedArtwork)
+                    .help("Apple Music's own animated cover, when Music has it for the album playing. Otherwise the regular cover shows.")
+            }
             Picker("Playback controls", selection: $store.settings.controlsMode) {
                 Text("Show on hover").tag(ControlsMode.hover)
                 Text("Always").tag(ControlsMode.always)
@@ -1557,10 +1561,11 @@ private struct EdgeLyricsPane: View {
                         Text("Artwork color").tag(UnifiedBackground.gradient)
                         Text("Dark").tag(UnifiedBackground.dark)
                     }
+                    Toggle("Animated album artwork", isOn: $store.settings.animatedArtwork)
                 } header: {
                     Text("Unified Player")
                 } footer: {
-                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger.")
+                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger. Animated album artwork plays Apple Music's own animated cover (portrait beside the lyrics, when there is one) for albums Music has it for, and the regular cover otherwise; it's the same setting as the Mini Player's.")
                 }
                 LyricAnimationSection(store: store, session: session)
             }
