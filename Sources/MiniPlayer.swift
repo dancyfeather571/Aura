@@ -367,7 +367,7 @@ struct MiniPlayerView: View {
                 Rectangle().fill(.primary.opacity(0.1))
                 Image(systemName: "music.note").font(.system(size: side * 0.36, weight: .light)).foregroundStyle(.secondary)
             }
-            if store.settings.animatedArtwork { MotionCover(session: session, shape: .square, pixels: side * displayScale) }
+            if store.settings.animatedArtworkMini { MotionCover(session: session, shape: .square, pixels: side * displayScale) }
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))

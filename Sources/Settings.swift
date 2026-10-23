@@ -298,8 +298,11 @@ struct Settings: Codable, Equatable {
     var notchColor = VisualizerColor.artwork
     var notchHex = "#FF5E7E"
     var notchArtworkGlow = true
-    /// Apple Music's animated album covers in the Mini Player and Unified Player, when Music has them cached.
-    var animatedArtwork = false
+    /// Apple Music's animated album covers, per surface, when Music has them cached.
+    var animatedArtworkMini = false
+    var animatedArtworkUnified = false
+    /// The desktop item's Square and Rounded layouts (a disc's printed cover stays still).
+    var animatedArtworkDesktop = false
     var notchHaptics = false
     var notchOverFullScreen = false
 
@@ -349,6 +352,8 @@ struct Settings: Codable, Equatable {
     // Wallposter: the widgets' look is set per widget, in the widget itself.
     /// Keep the current song in the app group container for the Wallposter widgets.
     var wallposterSharing = true
+    /// Widgets can't play video: with this on, the poster shows one still frame of the album's animated cover.
+    var wallposterMotionStill = false
 
     // Song notifications
     var notifyEnabled = false
@@ -393,6 +398,11 @@ struct Settings: Codable, Equatable {
     static let menuControlsSpacingRange = 0.0...12.0
     static let menuPlayerWidthRange = 80.0...400.0
 
+    /// Animated covers are only looked up while a surface uses them.
+    var motionArtworkWanted: Bool {
+        animatedArtworkMini || animatedArtworkUnified || animatedArtworkDesktop || (wallposterSharing && wallposterMotionStill)
+    }
+
     /// Lyrics are only looked up while something shows them.
     var lyricsWanted: Bool { lyricsWindow.enabled || lyricsInMiniPlayer || lyricsInNotch || edgeLyrics.enabled }
 
@@ -403,8 +413,12 @@ struct Settings: Codable, Equatable {
 
     /// Decodes stored settings on top of the defaults, so keys added in later versions keep their default values.
     static func decode(_ data: Data) -> Settings {
+        guard var stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return Settings() }
+        // The first version had one toggle, used by the Mini Player and Unified Player; each now has its own.
+        if let single = stored["animatedArtwork"] as? Bool {
+            for key in ["animatedArtworkMini", "animatedArtworkUnified"] where stored[key] == nil { stored[key] = single }
+        }
         guard let defaults = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(Settings())) as? [String: Any],
-              let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let merged = try? JSONSerialization.data(withJSONObject: deepMerge(defaults, stored)),
               let settings = try? JSONDecoder().decode(Settings.self, from: merged) else { return Settings() }
         return settings

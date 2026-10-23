@@ -136,7 +136,7 @@ struct UnifiedPlayerView: View {
     private func artwork(_ side: CGFloat, portrait: Bool) -> some View {
         let s = store.settings
         let trackID = session.current?.trackID
-        let tall = portrait && s.animatedArtwork && session.motion.artwork(for: session.current)?.tall != nil
+        let tall = portrait && s.animatedArtworkUnified && session.motion.artwork(for: session.current)?.tall != nil
         let narrow = tall && trackID != nil && portraitTrack == trackID
         let width = (side * 0.75).rounded()
         return ZStack {
@@ -151,7 +151,7 @@ struct UnifiedPlayerView: View {
             if tall {
                 MotionCover(session: session, shape: .tall, pixels: width * displayScale) { ready in portraitTrack = ready ? trackID : nil }
                     .frame(width: width, height: side)
-            } else if s.animatedArtwork {
+            } else if s.animatedArtworkUnified {
                 MotionCover(session: session, shape: .square, pixels: side * displayScale)
             }
         }

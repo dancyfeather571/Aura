@@ -1,3 +1,4 @@
+import AVFoundation
 import SQLite3
 import XCTest
 @testable import Auralis
@@ -191,5 +192,76 @@ final class MotionArtworkTests: XCTestCase {
         XCTAssertEqual(model.artwork(for: snapshot("A"))?.albumID, "100")
         XCTAssertNil(model.artwork(for: snapshot("B")), "the next song never shows the last album's animation")
         XCTAssertNil(model.artwork(for: nil))
+    }
+
+    // MARK: Per-surface settings
+
+    func testTheSingleToggleMigratesToMiniAndUnifiedOnly() throws {
+        let old = Settings.decode(try JSONSerialization.data(withJSONObject: ["animatedArtwork": true]))
+        XCTAssertTrue(old.animatedArtworkMini)
+        XCTAssertTrue(old.animatedArtworkUnified)
+        XCTAssertFalse(old.animatedArtworkDesktop, "the desktop item never animated before")
+        XCTAssertFalse(old.wallposterMotionStill)
+        let chosen = Settings.decode(try JSONSerialization.data(withJSONObject: ["animatedArtwork": true, "animatedArtworkUnified": false]))
+        XCTAssertTrue(chosen.animatedArtworkMini)
+        XCTAssertFalse(chosen.animatedArtworkUnified, "a per-surface choice already made wins over the old toggle")
+        XCTAssertFalse(Settings.decode(try JSONSerialization.data(withJSONObject: [String: Any]())).animatedArtworkMini, "off by default")
+    }
+
+    func testEachSurfaceKeepsItsOwnSettingAcrossLaunches() {
+        let defaults = UserDefaults(suiteName: "MotionArtworkTests-\(UUID())")!
+        let store = SettingsStore(defaults: defaults, key: "settings")
+        store.settings.animatedArtworkMini = true
+        store.settings.animatedArtworkDesktop = true
+        let relaunched = SettingsStore(defaults: defaults, key: "settings").settings
+        XCTAssertEqual([relaunched.animatedArtworkMini, relaunched.animatedArtworkUnified, relaunched.animatedArtworkDesktop], [true, false, true])
+    }
+
+    func testCoversAreLookedUpOnlyWhileASurfaceUsesThem() {
+        var s = Settings()
+        XCTAssertFalse(s.motionArtworkWanted)
+        s.wallposterMotionStill = true
+        s.wallposterSharing = false
+        XCTAssertFalse(s.motionArtworkWanted, "the still option does nothing while Wallposter sharing is off")
+        s.wallposterSharing = true
+        XCTAssertTrue(s.motionArtworkWanted)
+        s = Settings()
+        s.animatedArtworkDesktop = true
+        XCTAssertTrue(s.motionArtworkWanted)
+    }
+
+    // MARK: Wallposter still
+
+    func testWallposterTakesTheStillFromTheMiddleOfTheLoop() async throws {
+        // Two seconds: dark for the first, bright for the second. The middle frame is the first bright one.
+        let file = root.appendingPathComponent("loop.mp4")
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 64, kCVPixelBufferHeightKey as String: 64])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<20 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+            CVPixelBufferLockBaseAddress(buffer!, [])
+            memset(CVPixelBufferGetBaseAddress(buffer!), frame < 10 ? 20 : 230, CVPixelBufferGetDataSize(buffer!))
+            CVPixelBufferUnlockBaseAddress(buffer!, [])
+            adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 20, timescale: 10))
+        await writer.finishWriting()
+
+        let still = await WallposterPublisher.still(file: file)
+        let cg = try XCTUnwrap(still?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(cg.width, 64)
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let brightness = try XCTUnwrap(rep.colorAt(x: 32, y: 32)?.usingColorSpace(.deviceRGB)?.brightnessComponent)
+        XCTAssertGreaterThan(brightness, 0.7, "the middle of the loop, not its first frame")
+        let missing = await WallposterPublisher.still(file: root.appendingPathComponent("none.mp4"))
+        XCTAssertNil(missing, "no file: no still, so the regular cover is used")
     }
 }

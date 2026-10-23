@@ -480,7 +480,7 @@ struct ArtworkWidgetView: View {
             ZStack {
                 cover(s, type: type, side: side)
                     .allowsHitTesting(false)
-                if s.animatedArtwork && s.artworkShowImage {
+                if s.animatedArtworkMini && s.artworkShowImage {
                     MotionCover(session: session, shape: .square, pixels: side * displayScale).frame(width: side, height: side)
                 }
                 VisualizerBackdrop(settings: s.miniVisualizer, placement: s.miniVisualizer.placement(inlineSupported: false),

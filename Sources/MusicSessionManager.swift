@@ -28,7 +28,7 @@ final class MusicSessionManager {
     private(set) var snapshots: [ProviderKind: PlaybackSnapshot] = [:]
     /// The current song's lyrics, filled in by `LyricsService` while a surface shows them.
     let lyrics = LyricsModel()
-    /// The current Apple Music album's animated cover, filled in by `MotionArtworkService` while the setting is on.
+    /// The current Apple Music album's animated cover, filled in by `MotionArtworkService` while a surface uses it.
     let motion = MotionArtworkModel()
 
     /// `nil` = automatic selection.

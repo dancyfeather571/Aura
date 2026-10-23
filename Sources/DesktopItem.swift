@@ -343,6 +343,8 @@ struct DesktopItemView: View {
                     Rectangle().fill(.white.opacity(0.15))
                     Image(systemName: "music.note").font(.system(size: side * 0.4, weight: .light)).foregroundStyle(.white.opacity(0.8))
                 }
+                // Square and Rounded only: a disc's printed cover stays still.
+                if s.animatedArtworkDesktop { MotionCover(session: session, shape: .square, pixels: side * displayScale) }
             }
             .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: side * (layout == .rounded ? 0.22 : 0.04), style: .continuous))

@@ -307,7 +307,8 @@ actor MotionVideoCache {
 
 // MARK: - Finding it for the current track
 
-/// Looks the current Apple Music track's album up in Music's cache while the setting is on.
+/// Looks the current Apple Music track's album up in Music's cache while any surface uses animated covers; each
+/// surface shows it only with its own setting on.
 final class MotionArtworkService {
     private let store: SettingsStore
     private let session: MusicSessionManager
@@ -318,7 +319,7 @@ final class MotionArtworkService {
         self.store = store
         self.session = session
         store.observe { [weak self] old, new in
-            if old.animatedArtwork != new.animatedArtwork { DispatchQueue.main.async { self?.refresh() } }
+            if old.motionArtworkWanted != new.motionArtworkWanted { DispatchQueue.main.async { self?.refresh() } }
         }
         trackSession()
         refresh()
@@ -336,7 +337,7 @@ final class MotionArtworkService {
 
     private func refresh() {
         let model = session.motion
-        guard store.settings.animatedArtwork, let snapshot = session.current, let track = Self.track(snapshot) else {
+        guard store.settings.motionArtworkWanted, let snapshot = session.current, let track = Self.track(snapshot) else {
             task?.cancel()
             trackID = nil
             model.current = nil

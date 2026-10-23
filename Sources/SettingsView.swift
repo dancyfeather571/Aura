@@ -695,6 +695,10 @@ private struct MiniPlayerPane: View {
             if store.settings.desktopLayout.disc == .vinyl {
                 VinylLabelSlider(value: $store.settings.miniVinylLabel)
             }
+            if store.settings.desktopLayout.disc == nil {
+                Toggle("Animated album artwork", isOn: $store.settings.animatedArtworkDesktop)
+                    .help("Plays Apple Music's own animated cover in the Square and Rounded layouts, when Music has it for the album playing. The disc layouts stay still.")
+            }
             LabeledContent("Finder icon size", value: "\(Int(options.iconSize)) pt")
             LabeledContent("Finder text size", value: "\(Int(options.textSize)) pt, label \(options.labelOnBottom ? "below" : "beside") the icon")
             LabeledContent("Avoid Finder's icons", value: AXIsProcessTrusted() ? "On" : "Needs Accessibility access")
@@ -754,8 +758,8 @@ private struct MiniPlayerPane: View {
                 Toggle("Show progress", isOn: $store.settings.miniShowProgress)
             }
             if layout != .simple && layout.disc == nil {
-                Toggle("Animated album artwork", isOn: $store.settings.animatedArtwork)
-                    .help("Apple Music's own animated cover, when Music has it for the album playing. Otherwise the regular cover shows.")
+                Toggle("Animated album artwork", isOn: $store.settings.animatedArtworkMini)
+                    .help("Plays Apple Music's own animated cover, when Music has it for the album playing. Otherwise the regular cover shows.")
             }
             Picker("Playback controls", selection: $store.settings.controlsMode) {
                 Text("Show on hover").tag(ControlsMode.hover)
@@ -908,6 +912,14 @@ private struct WallposterPane: View {
                     }
                 }
                 .padding(.vertical, 6)
+            }
+            Section {
+                Toggle("Use a still from the animated cover", isOn: $store.settings.wallposterMotionStill)
+                    .disabled(!store.settings.wallposterSharing)
+            } header: {
+                Text("Artwork")
+            } footer: {
+                Note("Widgets can't play video, so Wallposter never animates. With this on, when Apple Music has an animated cover for the album playing, the poster shows one still frame from it (the middle of its loop) instead of the regular cover; otherwise the regular cover. The poster changes when the song does, with macOS's own widget transition. The preview above shows the regular cover.")
             }
             Section {
                 if placed.isEmpty {
@@ -1561,11 +1573,11 @@ private struct EdgeLyricsPane: View {
                         Text("Artwork color").tag(UnifiedBackground.gradient)
                         Text("Dark").tag(UnifiedBackground.dark)
                     }
-                    Toggle("Animated album artwork", isOn: $store.settings.animatedArtwork)
+                    Toggle("Animated album artwork", isOn: $store.settings.animatedArtworkUnified)
                 } header: {
                     Text("Unified Player")
                 } footer: {
-                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger. Animated album artwork plays Apple Music's own animated cover (portrait beside the lyrics, when there is one) for albums Music has it for, and the regular cover otherwise; it's the same setting as the Mini Player's.")
+                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger. Animated album artwork plays Apple Music's own animated cover (portrait beside the lyrics, when there is one) for albums Music has it for, and the regular cover otherwise; the Mini Player and the desktop item have their own switches.")
                 }
                 LyricAnimationSection(store: store, session: session)
             }
