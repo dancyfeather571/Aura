@@ -235,7 +235,7 @@ final class EdgeLyricsTests: XCTestCase {
         XCTAssertEqual(corner, EdgeGrip(side: true, bottom: true), "a corner resizes both ways")
         // Limits: the size ranges, the content's own height, and the screen.
         XCTAssertEqual(EdgeLayout.dragged(e, grip: EdgeGrip(side: true), by: CGSize(width: 5000, height: 0), visible: main).width,
-                       EdgeLyricsSettings.widthRange.upperBound)
+                       main.width - EdgeLayout.inset * 2, "at most the whole screen")
         XCTAssertEqual(EdgeLayout.dragged(e, grip: EdgeGrip(top: true), by: CGSize(width: 0, height: -5000), visible: main).height,
                        EdgeLayout.minHeight(e))
         XCTAssertEqual(EdgeLayout.dragged(e, grip: EdgeGrip(), by: CGSize(width: 0, height: 5000), visible: main).verticalPosition, 1)
@@ -255,10 +255,87 @@ final class EdgeLyricsTests: XCTestCase {
         var e = EdgeLyricsSettings()
         e.height = EdgeLyricsSettings.heightRange.lowerBound
         e.fontSize = EdgeLyricsSettings.fontRange.upperBound
-        XCTAssertGreaterThanOrEqual(EdgeLayout.bannerSize(e, visible: main).height, e.fontSize * 2.4 + 24)
-        e.fontSize = 12
-        e.showNext = false
-        XCTAssertGreaterThanOrEqual(EdgeLayout.bannerSize(e, visible: main).height, 44 + 24, "room for the artwork")
+        XCTAssertGreaterThanOrEqual(EdgeLayout.bannerSize(e, visible: main).height, e.fontSize * 1.4 + 24, "one row of the sung line")
+        // Artwork only when it fits whole; 44 points at the default size, larger in big banners.
+        XCTAssertEqual(EdgeLayout.artworkSide(CGSize(width: 320, height: 120)), 44)
+        XCTAssertEqual(EdgeLayout.artworkSide(CGSize(width: 320, height: 48)), 0)
+        XCTAssertEqual(EdgeLayout.artworkSide(CGSize(width: 180, height: 120)), 0, "too narrow to leave the text room")
+        XCTAssertLessThanOrEqual(EdgeLayout.artworkSide(CGSize(width: 1400, height: 880)), 180)
+        XCTAssertGreaterThan(EdgeLayout.artworkSide(CGSize(width: 1400, height: 880)), 44)
+        for size in [CGSize(width: 220, height: 60), CGSize(width: 600, height: 300), CGSize(width: 900, height: 52)] {
+            XCTAssertLessThanOrEqual(EdgeLayout.artworkSide(size), size.height - 24)
+        }
+    }
+
+    func testBannerCanGrowToTheWholeScreenAndOpenUnifiedPlayer() {
+        var e = EdgeLyricsSettings()
+        XCTAssertFalse(EdgeLayout.fillsScreen(e, visible: main))
+        let full = EdgeLayout.dragged(e, grip: EdgeGrip(side: true, top: true), by: CGSize(width: -5000, height: 5000), visible: main)
+        XCTAssertEqual(full.width, main.width - EdgeLayout.inset * 2)
+        XCTAssertEqual(EdgeLayout.windowFrame(full, visible: main).maxY, main.maxY - EdgeLayout.inset, accuracy: 1)
+        e = EdgeLayout.dragged(full, grip: EdgeGrip(bottom: true), by: CGSize(width: 0, height: -5000), visible: main)
+        XCTAssertTrue(EdgeLayout.fillsScreen(e, visible: main))
+        XCTAssertTrue(main.contains(EdgeLayout.windowFrame(e, visible: main)))
+        // The same saved size on a smaller display is clamped to it, not off screen.
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 640)
+        XCTAssertTrue(small.contains(EdgeLayout.windowFrame(e, visible: small)))
+        XCTAssertTrue(EdgeLayout.fillsScreen(e, visible: small))
+    }
+
+    // MARK: Adaptive lines
+
+    func testLinesFillTheRoomOnlyWithWholeLines() {
+        let h: (Int) -> CGFloat = { _ in 20 }
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 25, height: h), 5...5, "small: just the sung line")
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 49, height: h), 5...5, "no half lines")
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 50, height: h), 5...6, "next line first")
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 80, height: h), 4...6)
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 230, height: h), 2...9, "next, previous, next, …")
+        XCTAssertEqual(EdgeLyricFit.range(current: 0, count: 3, spacing: 10, available: 1000, height: h), 0...2, "everything, when it all fits")
+        XCTAssertEqual(EdgeLyricFit.range(current: -1, count: 3, spacing: 10, available: 50, height: h), -1...0, "before the first line: ♪, then it")
+        // A tall (wrapped) next line that doesn't fit leaves room for the previous one.
+        let wrapped: (Int) -> CGFloat = { $0 == 6 ? 60 : 20 }
+        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 50, height: wrapped), 4...5)
+    }
+
+    func testLongLinesAreSetSmallerToFit() {
+        var look = LyricLook(Settings(), artwork: nil, reduceMotion: false)
+        look.size = 24
+        let long = String(repeating: "a very long lyric line that goes on ", count: 6)
+        let room = CGSize(width: 200, height: 70)
+        let size = EdgeLyricFit.size(for: long, look: look, room: room)
+        XCTAssertLessThan(size, 24)
+        XCTAssertGreaterThanOrEqual(size, 12, "never below half the size")
+        XCTAssertEqual(EdgeLyricFit.size(for: "Short", look: look, room: room), 24, "lines that fit keep their size")
+        // More room, more lines: measured with the same layout the lines draw with.
+        let lines = (0..<30).map { LyricLine(time: Double($0), text: "Line number \($0)") }
+        func count(_ height: CGFloat) -> Int {
+            EdgeLyricFit.shown(lines: lines, current: 10, look: look, room: CGSize(width: 300, height: height), others: true).range.count
+        }
+        XCTAssertEqual(count(40), 1)
+        XCTAssertGreaterThan(count(200), 1)
+        XCTAssertGreaterThan(count(800), count(200))
+    }
+
+    // MARK: Unified Player
+
+    func testUnifiedPlayerSuspendsAndRestoresEdgeLyricsAsItWas() {
+        let (edge, store) = controller { $0.hidden = true }
+        let before = store.settings
+        let frame = edge.panel.frame
+        XCTAssertTrue(edge.panel.isVisible)
+        edge.suspended = true
+        XCTAssertFalse(edge.panel.isVisible)
+        XCTAssertTrue(edge.model.suspended, "nothing renders behind the player")
+        edge.suspended = false
+        XCTAssertTrue(edge.panel.isVisible)
+        XCTAssertEqual(edge.panel.frame, frame)
+        XCTAssertTrue(edge.model.collapsed, "still hidden, as it was")
+        XCTAssertEqual(store.settings, before, "no setting changes")
+        let (off, _) = controller { $0.enabled = false }
+        off.suspended = true
+        off.suspended = false
+        XCTAssertFalse(off.panel.isVisible, "a closed banner stays closed")
     }
 
     func testPointerDragOnTheBannerMovesItWithoutHiding() {

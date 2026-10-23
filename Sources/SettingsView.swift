@@ -185,13 +185,14 @@ private struct SliderRow: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
-    var step: Double = 1
+    /// nil: continuous, without tick marks (ranges too long for them).
+    var step: Double? = 1
     var format: (Double) -> String = { "\(Int($0))" }
 
     var body: some View {
         LabeledContent(title) {
             HStack {
-                Slider(value: $value, in: range, step: step)
+                if let step { Slider(value: $value, in: range, step: step) } else { Slider(value: $value, in: range) }
                 Text(format(value)).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
             }
         }
@@ -1378,11 +1379,19 @@ private struct EdgeLyricsPane: View {
                         Text("Heavy").tag(LyricWeight.heavy)
                     }
                     Toggle("Album artwork", isOn: $store.settings.edgeLyrics.showArtwork)
-                    Toggle("Next line", isOn: $store.settings.edgeLyrics.showNext)
+                    Toggle("Lines around the one being sung, when there's room", isOn: $store.settings.edgeLyrics.showNext)
                 }
                 Section {
-                    SliderRow(title: "Width", value: $store.settings.edgeLyrics.width, range: EdgeLyricsSettings.widthRange)
-                    SliderRow(title: "Height", value: $store.settings.edgeLyrics.height, range: EdgeLyricsSettings.heightRange)
+                    // Up to the whole usable area of the banner's display.
+                    let visible = EdgeLayout.screen(for: e.displayID)?.visibleFrame.insetBy(dx: EdgeLayout.inset, dy: EdgeLayout.inset).size
+                        ?? CGSize(width: 1440, height: 900)
+                    SliderRow(title: "Width", value: $store.settings.edgeLyrics.width,
+                              range: EdgeLyricsSettings.widthRange.lowerBound...max(EdgeLyricsSettings.widthRange.lowerBound + 1, visible.width),
+                              step: nil, format: { "\(Int($0.rounded()))" })
+                    SliderRow(title: "Height", value: $store.settings.edgeLyrics.height,
+                              range: EdgeLyricsSettings.heightRange.lowerBound...max(EdgeLyricsSettings.heightRange.lowerBound + 1, visible.height),
+                              step: nil, format: { "\(Int($0.rounded()))" })
+                    Toggle("Resize by dragging its edges", isOn: $store.settings.edgeLyrics.resizable)
                     Button("Reset to Default Size") {
                         store.settings.edgeLyrics.width = EdgeLyricsSettings().width
                         store.settings.edgeLyrics.height = EdgeLyricsSettings().height
@@ -1391,7 +1400,7 @@ private struct EdgeLyricsPane: View {
                 } header: {
                     Text("Size")
                 } footer: {
-                    Note("Or drag the banner's inner side, top or bottom edge. It never gets shorter than its text and artwork need.")
+                    Note("Drag the banner's inner side, top, bottom or an inner corner, like a window. As it grows it shows more lines around the one being sung, and the artwork grows with it; small, it shows just that line (a long one set smaller). Dragged to fill the screen, it opens Unified Player.")
                 }
                 Section {
                     SliderRow(title: "Vertical position", value: $store.settings.edgeLyrics.verticalPosition, range: 0...1, step: 0.01,
@@ -1429,6 +1438,32 @@ private struct EdgeLyricsPane: View {
                     Text("Behavior")
                 } footer: {
                     Note("Swipe toward the edge over the banner to slide it away; swipe inward near the handle it leaves, or click there, to bring it back. Swipes need a trackpad (or Magic Mouse); a mouse wheel can't swipe sideways, so use the handle. It never takes keyboard focus. Auto-hide waits until no timed lyrics have played for that long and brings the banner back when they play again, unless you hid it yourself.")
+                }
+                Section {
+                    Button("Open Unified Player") { NotificationCenter.default.post(name: .openUnifiedPlayer, object: nil) }
+                    Picker("Layout", selection: $store.settings.unified.layout) {
+                        Text("Automatic").tag(UnifiedLayout.automatic)
+                        Text("Side by side").tag(UnifiedLayout.sideBySide)
+                        Text("Stacked").tag(UnifiedLayout.stacked)
+                        Text("Lyrics first").tag(UnifiedLayout.lyricsOnly)
+                    }
+                    if store.settings.unified.layout != .lyricsOnly {
+                        SliderRow(title: "Artwork size", value: $store.settings.unified.artworkSize, range: UnifiedPlayerSettings.artworkRange,
+                                  step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
+                    }
+                    if store.settings.unified.layout != .stacked && store.settings.unified.layout != .lyricsOnly {
+                        SliderRow(title: "Lyrics width", value: $store.settings.unified.lyricsWidth, range: UnifiedPlayerSettings.lyricsWidthRange,
+                                  step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
+                    }
+                    Picker("Background", selection: $store.settings.unified.background) {
+                        Text("Blurred artwork").tag(UnifiedBackground.artwork)
+                        Text("Artwork color").tag(UnifiedBackground.gradient)
+                        Text("Dark").tag(UnifiedBackground.dark)
+                    }
+                } header: {
+                    Text("Unified Player")
+                } footer: {
+                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger.")
                 }
                 LyricAnimationSection(store: store, session: session)
             }

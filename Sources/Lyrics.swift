@@ -610,7 +610,7 @@ struct LyricsWindowView: View {
     }
 }
 
-private struct LyricsBody: View {
+struct LyricsBody: View {
     let session: MusicSessionManager
     let settings: Settings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

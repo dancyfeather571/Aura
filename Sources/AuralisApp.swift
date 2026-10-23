@@ -48,6 +48,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var notch: NotchController?
     private var lyrics: LyricsService?
     private var edgeLyrics: EdgeLyricsController?
+    private var unified: UnifiedPlayerController?
     private var notifications: SongNotificationController?
 
     func start() {
@@ -78,6 +79,18 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         edgeLyrics?.openSettings = { [weak self] in
             UserDefaults.standard.set(SettingsPane.edgeLyrics.rawValue, forKey: SettingsPane.storageKey)
             self?.openSettings()
+        }
+        let unified = UnifiedPlayerController(store: settings, session: session)
+        // The Mini Player (either mode) and Lyrics Window stand down behind it; the Dock companion and notch stay.
+        unified.onPresent = { [weak self] showing in
+            guard let self else { return }
+            for widget in self.widgets where !(widget is DockWidgetController) { widget.suspended = showing }
+            self.edgeLyrics?.suspended = showing
+        }
+        self.unified = unified
+        edgeLyrics?.openUnified = { [weak self] in self?.openUnifiedPlayer() }
+        NotificationCenter.default.addObserver(forName: .openUnifiedPlayer, object: nil, queue: .main) { [weak self] _ in
+            self?.openUnifiedPlayer()
         }
         notifications = SongNotificationController(store: settings, session: session, notch: notch)
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
@@ -123,6 +136,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         }
     }
 
+    /// Fullscreen on the Edge Lyrics display.
+    func openUnifiedPlayer() {
+        unified?.open(on: EdgeLayout.screen(for: settings.settings.edgeLyrics.displayID))
+    }
+
     func openSettings() {
         if settingsWindow == nil {
             let controller = NSHostingController(rootView: SettingsView(store: settings, session: session, shortcuts: shortcuts))
@@ -153,6 +171,9 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         app.addItem(withTitle: "Quit Auralis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        // ⌃⌘F, the system's fullscreen shortcut: Unified Player in and out.
+        window.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.control, .command]
         let main = NSMenu()
         for submenu in [app, window] {
             let item = NSMenuItem()
@@ -193,6 +214,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         menu.addItem(ClosureMenuItem("Show Dock Companion", checked: s.dock.enabled) { [weak self] in self?.settings.settings.dock.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Dynamic Notch", checked: s.notchEnabled) { [weak self] in self?.settings.settings.notchEnabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Lyrics", checked: s.lyricsWindow.enabled) { [weak self] in self?.settings.settings.lyricsWindow.enabled.toggle() })
+        menu.addItem(ClosureMenuItem("Open Unified Player") { [weak self] in self?.openUnifiedPlayer() })
         if s.artwork.clickThrough || s.dock.clickThrough || s.lyricsWindow.clickThrough {
             menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in
                 self?.settings.settings.artwork.clickThrough = false

@@ -119,6 +119,22 @@ struct Shortcut: Codable, Equatable {
 enum ScreenEdge: String, Codable, CaseIterable { case left, right }
 /// How much of the screen edge around the hidden banner takes a reveal swipe: just the handle, or a taller, wider strip.
 enum EdgeRevealZone: String, Codable, CaseIterable { case handle, medium, large }
+/// Unified Player: artwork and controls beside the lyrics, above them, or the lyrics alone with a small header.
+enum UnifiedLayout: String, Codable, CaseIterable { case automatic, sideBySide, stacked, lyricsOnly }
+enum UnifiedBackground: String, Codable, CaseIterable { case artwork, gradient, dark }
+
+/// The fullscreen player Edge Lyrics expands into. It shows the same session and lyrics as every other surface.
+struct UnifiedPlayerSettings: Codable, Equatable {
+    var layout = UnifiedLayout.automatic
+    /// The artwork's side as a share of the screen's height (side by side) or of its width (stacked).
+    var artworkSize = 0.5
+    /// The lyrics column's share of the screen's width, side by side.
+    var lyricsWidth = 0.5
+    var background = UnifiedBackground.artwork
+
+    static let artworkRange = 0.25...0.7
+    static let lyricsWidthRange = 0.35...0.7
+}
 
 /// The Edge Lyrics banner: the current lyric line against the left or right edge of a screen, swiped away and back.
 struct EdgeLyricsSettings: Codable, Equatable {
@@ -139,8 +155,10 @@ struct EdgeLyricsSettings: Codable, Equatable {
     var showNext = true
     var alwaysOnTop = true
     var gestures = true
+    /// Dragging the banner's inner side, top or bottom resizes it.
+    var resizable = true
     var revealZone = EdgeRevealZone.medium
-    /// Dragging the banner's body moves it up and down the edge (its sides and top and bottom always resize it).
+    /// Dragging the banner's body moves it up and down the edge.
     var dragToMove = true
     /// Slide away once nothing has played for `autoHideDelay` seconds; back when timed lyrics play again.
     var autoHide = true
@@ -148,8 +166,9 @@ struct EdgeLyricsSettings: Codable, Equatable {
     /// Swiped (or clicked) away by the user; kept across restarts.
     var hidden = false
 
-    static let widthRange = 200.0...560.0
-    static let heightRange = 64.0...320.0
+    /// Up to the whole usable display: the layout clamps both to the screen the banner is on.
+    static let widthRange = 140.0...8192.0
+    static let heightRange = 40.0...8192.0
     static let cornerRange = 0.0...40.0
     static let fontRange = 12.0...32.0
     static let autoHideRange = 5.0...120.0
@@ -323,6 +342,7 @@ struct Settings: Codable, Equatable {
 
     // Edge Lyrics
     var edgeLyrics = EdgeLyricsSettings()
+    var unified = UnifiedPlayerSettings()
 
     // Song notifications
     var notifyEnabled = false

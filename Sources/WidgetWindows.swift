@@ -60,9 +60,19 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     var globallyHidden = false { didSet { applyVisibility() } }
     /// Hidden because the thing it accompanies is hidden (the Dock companion while the Dock is hidden).
     var autoHidden = false
+    /// Stood down while Unified Player shows: out of sight, its content released so nothing renders or follows
+    /// lyrics behind the fullscreen player. Settings and the window's frame are untouched, so it comes back as it was.
+    var suspended = false {
+        didSet {
+            guard suspended != oldValue else { return }
+            host.rootView = suspended ? AnyView(EmptyView()) : content
+            if suspended { panel.orderOut(nil) } else { applyVisibility() }
+        }
+    }
 
     private let settingsPath: WritableKeyPath<Settings, WidgetWindowSettings>
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private var content = AnyView(EmptyView())
     private var applyingFrame = false
     private var transitioning = false
     private var resizeStart: Settings?
@@ -93,7 +103,10 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
-    func setContent<V: View>(_ view: V) { host.rootView = AnyView(view) }
+    func setContent<V: View>(_ view: V) {
+        content = AnyView(view)
+        if !suspended { host.rootView = content }
+    }
 
     var windowSettings: WidgetWindowSettings {
         get { store.settings[keyPath: settingsPath] }
@@ -217,7 +230,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyVisibility() {
-        let show = windowSettings.enabled && !globallyHidden && !autoHidden
+        let show = windowSettings.enabled && !globallyHidden && !autoHidden && !suspended
         let opacity = CGFloat(windowSettings.opacity)
         let duration = 0.2 / max(0.25, store.settings.animationSpeed)
         wantsVisible = show

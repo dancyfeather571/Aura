@@ -4,7 +4,8 @@ import SwiftUI
 
 // Edge Lyrics: the current lyric line in a banner against the left or right edge of a screen. A two-finger swipe
 // toward the edge slides it away, leaving a small handle; swiping in anywhere in the reveal zone around the handle
-// (or clicking there) brings it back. Dragging the banner moves it along the edge; dragging its edges resizes it.
+// (or clicking there) brings it back. Dragging the banner moves it along the edge; dragging its edges resizes it,
+// up to the whole screen, where it opens Unified Player (UnifiedPlayer.swift).
 // The lines come from the same cursor and line view as the Lyrics Window, so it has no clock of its own.
 
 // MARK: - Layout
@@ -22,14 +23,33 @@ enum EdgeLayout {
     /// How close to the banner's inner side, top or bottom a drag resizes it rather than moving it.
     static let gripWidth: CGFloat = 8
 
-    /// Never shorter than its content: the artwork, or the line (grown a little while sung) and the next one.
-    static func minHeight(_ e: EdgeLyricsSettings) -> CGFloat {
-        max(e.showArtwork ? 44 + 24 : 0, e.fontSize * (e.showNext ? 2.4 : 1.4) + 24)
+    /// Never shorter than one row of the line being sung (grown a little while sung). Other lines, and the artwork,
+    /// only show when there's room for them; a line too long for the banner is set smaller.
+    static func minHeight(_ e: EdgeLyricsSettings) -> CGFloat { (e.fontSize * 1.4 + 24).rounded(.up) }
+
+    /// The artwork's side in a banner `size` big: 44 points as before, growing with large banners, and left out
+    /// (0) when the banner is too small for it to fit whole.
+    static func artworkSide(_ size: CGSize) -> CGFloat {
+        let side = min(size.height - 24, max(44, min(size.width * 0.2, size.height * 0.3)), 180)
+        return side >= 28 && size.width >= 220 ? side.rounded() : 0
+    }
+
+    /// The banner is as large as the screen allows, give or take: dragging it there opens Unified Player.
+    static func fillsScreen(_ e: EdgeLyricsSettings, visible: CGRect) -> Bool {
+        let size = bannerSize(e, visible: visible)
+        return size.width >= visible.width - inset * 2 - 40 && size.height >= visible.height - inset * 2 - 40
+    }
+
+    /// The Unified Player button, in the banner's top inner corner (banner coordinates, y up).
+    static func expandButton(in banner: CGRect, edge: ScreenEdge) -> CGRect {
+        let side: CGFloat = 22
+        let x = edge == .right ? banner.minX + 8 : banner.maxX - 8 - side
+        return CGRect(x: x, y: banner.maxY - 8 - side, width: side, height: side)
     }
 
     static func bannerSize(_ e: EdgeLyricsSettings, visible: CGRect) -> CGSize {
-        CGSize(width: max(1, min(e.width, visible.width - inset * 2)),
-               height: max(1, min(max(e.height, minHeight(e)), visible.height - inset * 2)))
+        CGSize(width: max(1, min(e.width, visible.width - inset * 2)).rounded(),
+               height: max(1, min(max(e.height, minHeight(e)), visible.height - inset * 2)).rounded())
     }
 
     /// The window while the banner shows: from the screen edge to the banner's inner side. Sliding happens inside it,
@@ -78,7 +98,8 @@ enum EdgeLayout {
         let frame = windowFrame(start, visible: visible)
         if grip.side {
             let width = frame.width - inset + (start.edge == .right ? -delta.width : delta.width)
-            e.width = min(max(width, EdgeLyricsSettings.widthRange.lowerBound), EdgeLyricsSettings.widthRange.upperBound)
+            e.width = min(max(width, EdgeLyricsSettings.widthRange.lowerBound), EdgeLyricsSettings.widthRange.upperBound,
+                          visible.width - inset * 2)
         }
         guard grip.top || grip.bottom || grip.isBody else { return e }
         var minY = frame.minY + (grip.isBody ? delta.height : 0)
@@ -170,6 +191,12 @@ final class EdgeLyricsModel {
     /// From the window's top to the banner's, and to the handle's: the window can be taller than the banner.
     var bannerTop: CGFloat = 0
     var handleTop: CGFloat = 0
+    /// The pointer is over the banner: shows the Unified Player button.
+    var hovering = false
+    /// The edge or corner a drag from the pointer would resize, shown with a grabber.
+    var hoverGrip: EdgeGrip?
+    /// Unified Player is showing: nothing here renders until it closes.
+    var suspended = false
 }
 
 struct EdgeLyricsView: View {
@@ -182,7 +209,7 @@ struct EdgeLyricsView: View {
         let e = store.settings.edgeLyrics
         let right = e.edge == .right
         ZStack(alignment: right ? .topTrailing : .topLeading) {
-            if !model.collapsed {
+            if !model.collapsed && !model.suspended {
                 banner(e)
                     .padding(right ? .trailing : .leading, EdgeLayout.inset)
                     .padding(.top, model.bannerTop)
@@ -204,20 +231,22 @@ struct EdgeLyricsView: View {
     }
 
     private func banner(_ e: EdgeLyricsSettings) -> some View {
-        let shape = RoundedRectangle(cornerRadius: min(e.cornerRadius, model.bannerSize.height / 2), style: .continuous)
+        let size = model.bannerSize
+        let shape = RoundedRectangle(cornerRadius: min(e.cornerRadius, size.height / 2), style: .continuous)
+        let side = e.showArtwork && session.artwork != nil ? EdgeLayout.artworkSide(size) : 0
         return HStack(spacing: 12) {
-            if e.showArtwork, let artwork = session.artwork {
+            if side > 0, let artwork = session.artwork {
                 Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: side * 0.18, style: .continuous))
             }
-            // Lines wrap at exactly the room left beside the artwork.
-            EdgeLyricLines(session: session, settings: store.settings, reduceMotion: reduceMotion)
-                .frame(width: max(40, model.bannerSize.width - 32 - (e.showArtwork && session.artwork != nil ? 56 : 0)))
+            // Lines wrap at exactly the room left beside the artwork, and as many as fit the height show.
+            EdgeLyricLines(session: session, settings: store.settings, reduceMotion: reduceMotion,
+                           room: CGSize(width: max(40, size.width - 32 - (side > 0 ? side + 12 : 0)), height: size.height - 24))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(width: model.bannerSize.width, height: model.bannerSize.height, alignment: .leading)
+        .frame(width: size.width, height: size.height, alignment: .leading)
         .background {
             Group {
                 if e.blur { BackdropView(style: .glass, cornerRadius: e.cornerRadius) } else { Color(nsColor: .windowBackgroundColor) }
@@ -226,14 +255,102 @@ struct EdgeLyricsView: View {
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .overlay(alignment: e.edge == .right ? .topLeading : .topTrailing) {
+            // Opens Unified Player; the controller takes the click (`EdgeLayout.expandButton`).
+            if model.hovering && size.width >= 160 && size.height >= 56 {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 22, height: 22)
+                    .background(.regularMaterial, in: Circle())
+                    .padding(8)
+                    .transition(.opacity)
+                    .help("Unified Player")
+                    .accessibilityLabel("Open Unified Player")
+            }
+        }
+        .overlay { if let grip = model.hoverGrip { GripHint(grip: grip, right: e.edge == .right, size: size) } }
+        .animation(.easeOut(duration: 0.15), value: model.hovering)
+        .animation(.easeOut(duration: 0.12), value: model.hoverGrip)
     }
 }
 
-/// The line being sung (with the shared highlight) and, optionally, the next one.
+/// Grabbers on the edges a drag would resize, like a window's resize affordance.
+private struct GripHint: View {
+    let grip: EdgeGrip
+    let right: Bool
+    let size: CGSize
+
+    var body: some View {
+        let bar = Capsule().fill(.primary.opacity(0.55)).shadow(color: .black.opacity(0.3), radius: 1)
+        ZStack {
+            if grip.side {
+                bar.frame(width: 4, height: min(48, size.height * 0.4))
+                    .frame(maxWidth: .infinity, alignment: right ? .leading : .trailing).padding(.horizontal, 2)
+            }
+            if grip.top || grip.bottom {
+                bar.frame(width: min(64, size.width * 0.4), height: 4)
+                    .frame(maxHeight: .infinity, alignment: grip.top ? .top : .bottom).padding(.vertical, 2)
+            }
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+}
+
+/// Which lines fit around the one being sung, measured with the same Core Text layout the lines draw with.
+enum EdgeLyricFit {
+    /// The lines shown, from `count` lines whose heights `height` gives, `spacing` apart, in `available` points.
+    /// `current` (-1 before the first line, for the ♪ placeholder) always shows; then lines are added one at a
+    /// time, next and previous in turn, while each fits whole. A side that has no room left stops growing.
+    static func range(current: Int, count: Int, spacing: CGFloat, available: CGFloat, height: (Int) -> CGFloat) -> ClosedRange<Int> {
+        var lo = current, hi = current, used = height(current)
+        var open = (next: true, previous: true), nextTurn = true
+        while open.next || open.previous {
+            let next = open.next && (nextTurn || !open.previous)
+            let i = next ? hi + 1 : lo - 1
+            if i >= 0, i < count, used + spacing + height(i) <= available {
+                used += spacing + height(i)
+                if next { hi = i } else { lo = i }
+                nextTurn.toggle()
+            } else if next {
+                open.next = false
+            } else {
+                open.previous = false
+            }
+        }
+        return lo...hi
+    }
+
+    /// The text size at which `text` fits `room` (at most `size`, at least half of it): unusually long lines are set
+    /// smaller rather than cut off.
+    static func size(for text: String, look: LyricLook, room: CGSize) -> CGFloat {
+        var fitted = look
+        while fitted.size > max(10, look.size * 0.5),
+              LyricTextLayout.cached(text, look: fitted, width: room.width).size.height > room.height {
+            fitted.size -= 1
+        }
+        return fitted.size
+    }
+
+    /// The lines to show and the look to draw them with (smaller only if the line being sung wouldn't fit).
+    static func shown(lines: [LyricLine], current: Int?, look: LyricLook, room: CGSize, others: Bool) -> (range: ClosedRange<Int>, look: LyricLook) {
+        var look = look
+        let i = current ?? -1
+        if i >= 0 { look.size = EdgeLyricFit.size(for: LyricLineLayerView.shown(lines[i]), look: look, room: room) }
+        func height(_ j: Int) -> CGFloat {
+            j < 0 ? look.size * 1.4 : LyricTextLayout.cached(LyricLineLayerView.shown(lines[j]), look: look, width: room.width).size.height
+        }
+        guard others else { return (i...i, look) }
+        return (EdgeLyricFit.range(current: i, count: lines.count, spacing: look.lineSpacing, available: room.height, height: height), look)
+    }
+}
+
+/// The line being sung (with the shared highlight) and as many lines around it as the banner has room for.
 private struct EdgeLyricLines: View {
     let session: MusicSessionManager
     let settings: Settings
     let reduceMotion: Bool
+    let room: CGSize
 
     var body: some View {
         let e = settings.edgeLyrics
@@ -246,30 +363,26 @@ private struct EdgeLyricLines: View {
             if case .synced(let lines, _) = session.lyrics.state, let current = session.current {
                 let playback = session.lyrics.playback(current)
                 FollowingLyrics(lines: lines, playback: playback) { i in
-                    VStack(alignment: .leading, spacing: e.fontSize * 0.35 + look.lineSpacing - look.size * 0.6) {
-                        Group {
-                            if let i {
-                                LyricLineView(line: lines[i], next: i + 1 < lines.count ? lines[i + 1].time : nil, look: look, playback: playback)
-                            } else {
-                                Text("♪").font(.system(size: e.fontSize, weight: .semibold)).foregroundStyle(.secondary)
+                    let shown = EdgeLyricFit.shown(lines: lines, current: i, look: look, room: room, others: e.showNext)
+                    VStack(alignment: .leading, spacing: shown.look.lineSpacing) {
+                        ForEach(Array(shown.range), id: \.self) { j in
+                            Group {
+                                if j >= 0 {
+                                    LyricLineView(line: lines[j], next: j + 1 < lines.count ? lines[j + 1].time : nil, look: shown.look,
+                                                  playback: j == i ? playback : nil)
+                                        .equatable()
+                                } else {
+                                    Text("♪").font(.system(size: shown.look.size, weight: .semibold)).foregroundStyle(.secondary)
+                                        .frame(height: shown.look.size * 1.4)
+                                }
                             }
-                        }
-                        .id(i ?? -1)
-                        .transition(still ? .identity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                                                    removal: .move(edge: .top).combined(with: .opacity)))
-                        let next = (i ?? -1) + 1
-                        if e.showNext, next < lines.count, !lines[next].text.isEmpty {
-                            Text(lines[next].text)
-                                .font(.system(size: e.fontSize * 0.72, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .id("next-\(next)")
-                                .transition(still ? .identity : .opacity)
+                            .transition(still ? .identity : .opacity)
                         }
                     }
                     // Not clipped here: the line grows a little while sung, into the banner's padding.
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .animation(still ? nil : .spring(duration: 0.3 + 0.3 * look.smoothness, bounce: 0.1), value: i)
+                    .animation(still ? nil : .easeOut(duration: 0.2), value: shown.range)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
@@ -300,7 +413,8 @@ final class EdgeHostingView: NSHostingView<EdgeLyricsView> {
     var onMouseDown: (NSEvent) -> Void = { _ in }
     var onMouseDragged: () -> Void = {}
     var onMouseUp: () -> Void = {}
-    var cursorRects: () -> [(CGRect, NSCursor)] = { [] }
+    var onMouseMoved: (NSEvent) -> Void = { _ in }
+    var onHover: (Bool) -> Void = { _ in }
     var contextMenu: () -> NSMenu? = { nil }
 
     required init(rootView: EdgeLyricsView) { super.init(rootView: rootView) }
@@ -320,13 +434,26 @@ final class EdgeHostingView: NSHostingView<EdgeLyricsView> {
     // A click on the handle works without activating Auralis or taking focus from the frontmost app.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) { onMouseDown(event) }
+    override func mouseDown(with event: NSEvent) {
+        onMouseDown(event)
+        if NSCursor.current == .openHand { NSCursor.closedHand.set() }
+    }
     override func mouseDragged(with event: NSEvent) { onMouseDragged() }
     override func mouseUp(with event: NSEvent) { onMouseUp() }
 
-    override func resetCursorRects() {
-        for (rect, cursor) in cursorRects() { addCursorRect(rect, cursor: cursor) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
+
+    override func mouseEntered(with event: NSEvent) { onHover(true) }
+    override func mouseExited(with event: NSEvent) {
+        onHover(false)
+        NSCursor.arrow.set()
+    }
+
+    override func mouseMoved(with event: NSEvent) { onMouseMoved(event) }
 
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
 }
@@ -338,6 +465,7 @@ final class EdgeLyricsController: NSObject {
     let model = EdgeLyricsModel()
     let host: EdgeHostingView
     var openSettings: () -> Void = {}
+    var openUnified: () -> Void = {}
     /// The global show/hide shortcut.
     var globallyHidden = false { didSet { applyVisibility() } }
 
@@ -367,8 +495,12 @@ final class EdgeLyricsController: NSObject {
         host.onScroll = { [weak self] in self?.scroll($0) ?? false }
         host.onMouseDown = { [weak self] in self?.mouseDown($0) }
         host.onMouseDragged = { [weak self] in self?.mouseDragged() }
-        host.onMouseUp = { [weak self] in self?.drag = nil }
-        host.cursorRects = { [weak self] in self?.cursorRects() ?? [] }
+        host.onMouseUp = { [weak self] in self?.mouseUp() }
+        host.onHover = { [weak self] in
+            self?.model.hovering = $0
+            if !$0 { self?.model.hoverGrip = nil }
+        }
+        host.onMouseMoved = { [weak self] in self?.mouseMoved($0) }
         host.contextMenu = { [weak self] in self?.menu() }
         model.collapsed = store.settings.edgeLyrics.hidden
         model.offset = model.collapsed ? model.travel : 0
@@ -427,11 +559,21 @@ final class EdgeLyricsController: NSObject {
     private func setFrame(_ frame: CGRect) {
         guard panel.frame != frame else { return }
         panel.setFrame(frame, display: true)
-        panel.invalidateCursorRects(for: host)
     }
 
     private func applyVisibility() {
-        if settings.enabled && !globallyHidden { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if settings.enabled && !globallyHidden && !suspended { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+    }
+
+    /// While Unified Player shows: out of sight and not rendering, its settings (hidden or not, size, place) untouched.
+    var suspended = false {
+        didSet {
+            guard suspended != oldValue else { return }
+            model.suspended = suspended
+            model.hovering = false
+            drag = nil
+            applyVisibility()
+        }
     }
 
     // MARK: Hiding and showing
@@ -483,9 +625,21 @@ final class EdgeLyricsController: NSObject {
         drag = nil
         if model.collapsed || isHidden { return setHidden(false, velocity: 0, byUser: true) }
         guard swipe == nil else { return }
-        let grip = EdgeLayout.grip(at: event.locationInWindow, banner: bannerRect, edge: settings.edge)
-        guard !grip.isBody || settings.dragToMove else { return }
+        let p = event.locationInWindow
+        if model.hovering, EdgeLayout.expandButton(in: bannerRect, edge: settings.edge).contains(p) { return openUnified() }
+        guard let grip = grip(at: p) else { return }
         drag = (grip, NSEvent.mouseLocation, settings)
+    }
+
+    /// A resize that ends with the banner filling the screen opens Unified Player; the banner keeps the size it had
+    /// before, for when Unified Player closes.
+    private func mouseUp() {
+        defer { drag = nil; model.hoverGrip = nil }
+        guard let drag, !drag.grip.isBody, let screen = EdgeLayout.screen(for: settings.displayID),
+              EdgeLayout.fillsScreen(settings, visible: screen.visibleFrame),
+              !EdgeLayout.fillsScreen(drag.start, visible: screen.visibleFrame) else { return }
+        store.settings.edgeLyrics = drag.start
+        openUnified()
     }
 
     private func mouseDragged() {
@@ -503,17 +657,38 @@ final class EdgeLyricsController: NSObject {
         return CGRect(x: x, y: panel.frame.height - model.bannerTop - size.height, width: size.width, height: size.height)
     }
 
-    /// Resize cursors over the banner's inner side, top and bottom; an open hand over the rest when it can be moved.
-    private func cursorRects() -> [(CGRect, NSCursor)] {
-        guard !model.collapsed, !isHidden else { return [] }
-        let b = bannerRect, g = EdgeLayout.gripWidth
-        let side = settings.edge == .right ? CGRect(x: b.minX, y: b.minY, width: g, height: b.height)
-                                           : CGRect(x: b.maxX - g, y: b.minY, width: g, height: b.height)
-        var rects: [(CGRect, NSCursor)] = settings.dragToMove ? [(b, .openHand)] : []
-        rects += [(CGRect(x: b.minX, y: b.maxY - g, width: b.width, height: g), .resizeUpDown),
-                  (CGRect(x: b.minX, y: b.minY, width: b.width, height: g), .resizeUpDown),
-                  (side, .resizeLeftRight)]
-        return rects
+    /// What a drag from `p` (window coordinates) would hold: an edge or corner, the body, or nothing.
+    private func grip(at p: CGPoint) -> EdgeGrip? {
+        guard !model.collapsed, !isHidden, bannerRect.contains(p),
+              !(model.hovering && EdgeLayout.expandButton(in: bannerRect, edge: settings.edge).contains(p)) else { return nil }
+        let grip = settings.resizable ? EdgeLayout.grip(at: p, banner: bannerRect, edge: settings.edge) : EdgeGrip()
+        return grip.isBody && !settings.dragToMove ? nil : grip
+    }
+
+    /// Shows which edge a drag would resize. macOS only lets the active app set the pointer, and the banner never
+    /// activates Auralis, so the banner draws a grabber on that edge; the resize cursor itself shows only while
+    /// Auralis happens to be active (Settings open, say).
+    private func mouseMoved(_ event: NSEvent) {
+        guard drag == nil else { return }
+        let grip = grip(at: event.locationInWindow)
+        let edgeGrip = grip.flatMap { $0.isBody ? nil : $0 }
+        if model.hoverGrip != edgeGrip { model.hoverGrip = edgeGrip }
+        (grip.map { $0.isBody ? NSCursor.openHand : Self.cursor($0, right: settings.edge == .right) } ?? .arrow).set()
+    }
+
+    /// macOS's own window-resize cursor for that edge or corner (macOS 15 and later), else the closest classic one.
+    private static func cursor(_ grip: EdgeGrip, right: Bool) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition = switch (grip.top, grip.bottom, grip.side) {
+            case (true, _, true): right ? .topLeft : .topRight
+            case (_, true, true): right ? .bottomLeft : .bottomRight
+            case (true, _, _): .top
+            case (_, true, _): .bottom
+            default: right ? .left : .right
+            }
+            return .frameResize(position: position, directions: .all)
+        }
+        return grip.side && !(grip.top || grip.bottom) ? .resizeLeftRight : grip.side ? .crosshair : .resizeUpDown
     }
 
     // MARK: Two-finger swipe
@@ -609,6 +784,7 @@ final class EdgeLyricsController: NSObject {
             guard let self else { return }
             self.setHidden(!self.isHidden, velocity: 0, byUser: true)
         })
+        menu.addItem(ClosureMenuItem("Open Unified Player") { [weak self] in self?.openUnified() })
         menu.addItem(ClosureMenuItem("Edge Lyrics Settings…") { [weak self] in self?.openSettings() })
         return menu
     }
