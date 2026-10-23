@@ -46,6 +46,25 @@ final class ClosureMenuItem: NSMenuItem {
     @objc private func run() { handler() }
 }
 
+/// Reports pointer moves anywhere over the window, Auralis active or not, so the margin can stop taking clicks.
+private final class WidgetHostingView: NSHostingView<AnyView> {
+    var onMouseMoved: () -> Void = {}
+
+    required init(rootView: AnyView) { super.init(rootView: rootView) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMouseMoved()
+    }
+}
+
 /// Shared window behavior for both widgets. Subclasses provide the content size, optional automatic
 /// placement, and resizing rules.
 class WidgetWindowController: NSObject, NSWindowDelegate {
@@ -71,7 +90,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 
     private let settingsPath: WritableKeyPath<Settings, WidgetWindowSettings>
-    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private let host = WidgetHostingView(rootView: AnyView(EmptyView()))
     private var content = AnyView(EmptyView())
     private var applyingFrame = false
     private var transitioning = false
@@ -80,6 +99,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     private var screenWork: DispatchWorkItem?
     private var pendingMove: DispatchWorkItem?
     private var wantsVisible = false
+    private var pointerMonitor: Any?
 
     init(name: String, store: SettingsStore, session: MusicSessionManager,
          settingsPath: WritableKeyPath<Settings, WidgetWindowSettings>, margin: CGFloat) {
@@ -92,6 +112,9 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         host.sizingOptions = [] // The controller owns the window size.
         panel.contentView = host
         panel.delegate = self
+        host.onMouseMoved = { [weak self] in self?.updateClickRegion() }
+        // Moves over other apps, and over this window's margin while it ignores the mouse, go to other apps.
+        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.updateClickRegion() }
         store.observe { [weak self] _, _ in self?.apply() }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -101,6 +124,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
 
     deinit {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
     }
 
     func setContent<V: View>(_ view: V) {
@@ -137,6 +161,8 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     var desktopMode: Bool { false }
     /// Light/dark from macOS whatever the Appearance theme.
     var systemLook: Bool { false }
+    /// How far in from the window's edge clicks are taken: the transparent margin the shadow and glow are drawn in.
+    var clickableInset: CGFloat { margin }
 
     // MARK: Applying settings
 
@@ -160,9 +186,8 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
             behavior.insert(.auxiliary) // Utility window: stays out of Stage Manager sets.
         }
         panel.collectionBehavior = behavior
-        panel.ignoresMouseEvents = w.clickThrough
+        updateClickRegion()
         if ui.locked != w.locked { ui.locked = w.locked }
-        if ui.hovering && w.clickThrough { ui.hovering = false }
         panel.appearance = systemLook ? MacDesktop.systemAppearance : Self.appearance(for: store.settings.theme)
         applyFrame()
         applyVisibility()
@@ -266,8 +291,23 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    /// The window server passes clicks through only fully transparent pixels, so the shadow and glow in the margin
+    /// would catch clicks meant for the window underneath. While the pointer is over the margin the window ignores the
+    /// mouse instead. Not while a button is held: a drag or resize keeps the pointer until it ends.
+    func updateClickRegion(at point: NSPoint = NSEvent.mouseLocation) {
+        let clickThrough = windowSettings.clickThrough
+        guard clickThrough || NSEvent.pressedMouseButtons == 0 else { return }
+        let ignore = clickThrough || !panel.frame.insetBy(dx: clickableInset, dy: clickableInset).contains(point)
+        if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
+        if ignore && ui.hovering { ui.hovering = false }
+    }
+
+    /// The window can move or grow under a pointer that stays still.
+    func windowDidResize(_ notification: Notification) { updateClickRegion() }
+
     /// Fires continuously while dragging; persist once the window has been still for a moment.
     func windowDidMove(_ notification: Notification) {
+        updateClickRegion()
         guard !applyingFrame, !transitioning else { return }
         pendingMove?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -507,6 +547,8 @@ final class DockWidgetController: WidgetWindowController {
     }
 
     override func contentSize(_ settings: Settings) -> CGSize { CGSize(width: settings.dockWidth, height: settings.dockHeight) }
+    /// The grab ring around the companion still drags it.
+    override var clickableInset: CGFloat { margin - DockWidgetView.grabBorder }
 
     override func automaticFrame(windowSize: CGSize, settings: Settings) -> CGRect? {
         guard settings.dockAutoPlace else { return nil }
