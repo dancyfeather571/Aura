@@ -10,6 +10,16 @@ enum BackgroundStyle: String, Codable, CaseIterable { case glass, material, soli
 enum Theme: String, Codable, CaseIterable { case system, light, dark }
 enum FontStyle: String, Codable, CaseIterable { case standard, rounded, serif, monospaced }
 enum ControlStyle: String, Codable, CaseIterable { case standard, minimal, bold, rounded, filled }
+/// Floating: an ordinary widget window (its Layer setting applies). Desktop: part of the desktop, just above the
+/// desktop icons and behind every app window, never over full-screen apps.
+enum MiniPlayerMode: String, Codable, CaseIterable { case floating, desktop }
+
+/// The position and size of the Mini Player mode not in use, swapped back in when that mode returns.
+struct ParkedLayout: Codable, Equatable {
+    var placement: SavedPlacement?
+    var size: Double?
+}
+
 enum MiniPlayerLayout: String, Codable, CaseIterable {
     case square, rounded, cd, spinningCD, vinyl, spinningVinyl, horizontal, horizontalSlim, vertical, minimal, simple
 }
@@ -135,6 +145,13 @@ struct Settings: Codable, Equatable {
     var artworkShowImage = true
     var textPlacement = TextPlacement.overlay
     var controlsMode = ControlsMode.hover
+    /// `artwork.placement` and `artworkSize` always belong to the current mode; change it with `setMiniMode`.
+    var miniMode = MiniPlayerMode.floating
+    var miniParked = ParkedLayout()
+    /// Desktop mode: light/dark and accent color from macOS rather than Appearance.
+    var miniMatchSystem = true
+    /// Desktop mode: hide when macOS is set not to show widgets on the desktop.
+    var miniFollowWidgetSettings = true
 
     // Dock companion
     var dock = WidgetWindowSettings(cornerRadius: 14)
@@ -327,4 +344,20 @@ extension NSColor {
         let c = usingColorSpace(.sRGB) ?? self
         return String(format: "#%02X%02X%02X", Int(round(c.redComponent * 255)), Int(round(c.greenComponent * 255)), Int(round(c.blueComponent * 255)))
     }
+}
+
+extension Settings {
+    /// Switches the Mini Player's mode, keeping each mode's own position and size. A mode used for the first time
+    /// starts where the Mini Player is now.
+    mutating func setMiniMode(_ mode: MiniPlayerMode) {
+        guard mode != miniMode else { return }
+        let current = ParkedLayout(placement: artwork.placement, size: artworkSize)
+        artwork.placement = miniParked.placement ?? current.placement
+        artworkSize = miniParked.size ?? artworkSize
+        miniParked = current
+        miniMode = mode
+    }
+
+    var miniIsDesktop: Bool { miniMode == .desktop }
+    var miniUsesSystemLook: Bool { miniIsDesktop && miniMatchSystem }
 }

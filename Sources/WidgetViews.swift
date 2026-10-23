@@ -31,6 +31,8 @@ struct Typography {
 extension Settings {
     var customAccentColor: Color { Color(nsColor: NSColor(hex: accentHex) ?? .systemPurple) }
     var accentColor: Color { useSystemAccent ? Color(nsColor: SystemAccent.shared.color) : customAccentColor }
+    /// The Mini Player follows the macOS accent color as a desktop widget matching the system.
+    var miniAccentColor: Color { miniUsesSystemLook ? Color(nsColor: SystemAccent.shared.color) : accentColor }
     func animation(_ base: Double = 0.22) -> Animation { .easeInOut(duration: base / max(0.25, animationSpeed)) }
 }
 

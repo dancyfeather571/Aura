@@ -239,18 +239,24 @@ private struct DisplayChoice: View {
 
 private struct WindowBehaviorSection: View {
     @Binding var window: WidgetWindowSettings
+    /// A desktop widget always sits on the desktop and never over full-screen apps.
+    var desktop = false
 
     var body: some View {
         Section("Window") {
-            Picker("Layer", selection: $window.layer) {
-                Text("Desktop (behind windows)").tag(WindowLayer.desktop)
-                Text("Normal").tag(WindowLayer.normal)
-                Text("Always on top").tag(WindowLayer.floating)
+            if !desktop {
+                Picker("Layer", selection: $window.layer) {
+                    Text("Desktop (behind windows)").tag(WindowLayer.desktop)
+                    Text("Normal").tag(WindowLayer.normal)
+                    Text("Always on top").tag(WindowLayer.floating)
+                }
             }
             SliderRow(title: "Opacity", value: $window.opacity, range: 0.2...1, step: 0.05, format: { "\(Int($0 * 100))%" })
             Toggle("Show on all Spaces", isOn: $window.allSpaces)
-            Toggle("Show over full-screen apps", isOn: $window.overFullscreen)
-                .help("Joins other apps' full-screen Spaces. macOS may still hide it in some exclusive full-screen modes.")
+            if !desktop {
+                Toggle("Show over full-screen apps", isOn: $window.overFullscreen)
+                    .help("Joins other apps' full-screen Spaces. macOS may still hide it in some exclusive full-screen modes.")
+            }
             Toggle("Lock position", isOn: $window.locked)
             Toggle("Click-through", isOn: $window.clickThrough)
             if window.clickThrough {
@@ -592,6 +598,26 @@ private struct MiniPlayerPane: View {
                        toggle: ("Show Mini Player", $store.settings.artwork.enabled))
             if store.settings.artwork.enabled {
                 Section { preview.padding(.vertical, 6) }
+                Section {
+                    Picker("Position", selection: Binding(get: { store.settings.miniMode },
+                                                          set: { store.settings.setMiniMode($0) })) {
+                        Text("Floating").tag(MiniPlayerMode.floating)
+                        Text("Desktop Widget").tag(MiniPlayerMode.desktop)
+                    }
+                    .pickerStyle(.segmented)
+                    if store.settings.miniIsDesktop {
+                        Toggle("Match macOS appearance", isOn: $store.settings.miniMatchSystem)
+                            .help("Light or dark mode and the accent color from System Settings › Appearance.")
+                        Toggle("Hide when macOS hides desktop widgets", isOn: $store.settings.miniFollowWidgetSettings)
+                            .help("Follows “Show Widgets” in System Settings › Desktop & Dock.")
+                    }
+                } header: {
+                    Text("Positioning")
+                } footer: {
+                    Note(store.settings.miniIsDesktop
+                         ? "Sits on the desktop behind every window, like a macOS widget, and stays put when windows move aside to show the desktop. It's never shown over full-screen apps, and it covers desktop icons beneath it, so place it on clear wallpaper. Each mode remembers its own position and size."
+                         : "A floating window above or among your apps; its layer is set under Window. Each mode remembers its own position and size.")
+                }
                 Section("Layout") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {
                         ForEach(MiniPlayerLayout.allCases, id: \.self) { option in
@@ -640,7 +666,7 @@ private struct MiniPlayerPane: View {
                 }
                 VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
                                   inlineSupported: layout.supportsInlineVisualizer)
-                WindowBehaviorSection(window: $store.settings.artwork)
+                WindowBehaviorSection(window: $store.settings.artwork, desktop: store.settings.miniIsDesktop)
                 Section {
                     Button("Reset Position and Size") {
                         store.settings.artwork.placement = nil

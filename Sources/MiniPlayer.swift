@@ -184,7 +184,7 @@ struct MiniPlayerView: View {
                      spinning: s.miniLayout.spins && session.current?.isPlaying == true, speed: s.animationSpeed)
                 .allowsHitTesting(false)
             if showsControls(s) {
-                TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
+                TransportControls(session: session, size: m.controls, accent: s.miniAccentColor, spacing: m.controls * 0.1,
                                   style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer),
                                   maxWidth: m.art * 0.78 - m.controls * 0.5) // Inside the visible disc.
                     .padding(.horizontal, m.controls * 0.25)
@@ -202,7 +202,7 @@ struct MiniPlayerView: View {
                 caption(m, alignment: .leading, visualizer: s)
                 Spacer(minLength: 0)
                 if s.miniShowProgress, let current = session.current {
-                    ProgressBar(snapshot: current, accent: s.accentColor).frame(height: MiniPlayerMetrics.progressHeight)
+                    ProgressBar(snapshot: current, accent: s.miniAccentColor).frame(height: MiniPlayerMetrics.progressHeight)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -240,7 +240,7 @@ struct MiniPlayerView: View {
                 .allowsHitTesting(false)
             if s.miniShowProgress {
                 Group {
-                    if let current = session.current { ProgressBar(snapshot: current, accent: s.accentColor) } else { Color.clear }
+                    if let current = session.current { ProgressBar(snapshot: current, accent: s.miniAccentColor) } else { Color.clear }
                 }
                 .frame(width: m.art, height: MiniPlayerMetrics.progressHeight)
                 .padding(.top, 4)
@@ -268,7 +268,7 @@ struct MiniPlayerView: View {
             caption(m, alignment: .leading, visualizer: s).frame(height: m.type.textHeight, alignment: .leading).allowsHitTesting(false)
             if s.miniShowProgress {
                 Group {
-                    if let current = session.current { ProgressBar(snapshot: current, accent: s.accentColor, times: false) } else { Color.clear }
+                    if let current = session.current { ProgressBar(snapshot: current, accent: s.miniAccentColor, times: false) } else { Color.clear }
                 }
                 .frame(height: MiniPlayerMetrics.progressHeight)
                 .padding(.top, 4)
@@ -292,7 +292,7 @@ struct MiniPlayerView: View {
     @ViewBuilder
     private func controls(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {
         if s.controlsMode != .never {
-            TransportControls(session: session, size: m.controls, accent: s.accentColor, spacing: m.controls * 0.1,
+            TransportControls(session: session, size: m.controls, accent: s.miniAccentColor, spacing: m.controls * 0.1,
                               style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer),
                               maxWidth: controlsBudget(s, m))
                 .opacity(showsControls(s) ? 1 : 0)
@@ -317,13 +317,13 @@ struct MiniPlayerView: View {
         ZStack {
             if showsControls(s) {
                 RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.black.opacity(0.18)).allowsHitTesting(false)
-                TransportControls(session: session, size: m.controls, accent: s.accentColor, style: s.artworkControlStyle,
+                TransportControls(session: session, size: m.controls, accent: s.miniAccentColor, style: s.artworkControlStyle,
                                   secondary: s.secondary(s.secondaryInMiniPlayer), maxWidth: m.art - 16)
             }
             if ui.hovering, s.controlsMode != .never, let current = session.current {
                 VStack {
                     Spacer()
-                    ProgressLine(snapshot: current, accent: s.accentColor).padding(.horizontal, 10).padding(.bottom, 8)
+                    ProgressLine(snapshot: current, accent: s.miniAccentColor).padding(.horizontal, 10).padding(.bottom, 8)
                 }
                 .allowsHitTesting(false)
             }

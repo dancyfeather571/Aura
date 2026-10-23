@@ -120,20 +120,28 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     func addMenuItems(to menu: NSMenu) {}
     /// Called when displays, the Dock, or running apps change, before the frame is re-derived.
     func geometryDidChange() {}
+    /// Part of the desktop instead of a floating window (the Mini Player's Desktop Widget mode).
+    var desktopMode: Bool { false }
+    /// Light/dark from macOS whatever the Appearance theme.
+    var systemLook: Bool { false }
 
     // MARK: Applying settings
 
     func apply() {
         let w = windowSettings
-        switch w.layer {
-        case .desktop: panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        let desktop = desktopMode
+        switch desktop ? .desktop : w.layer {
+        // Just above the Finder's desktop icons (whose full-screen window would otherwise take every click) and
+        // below all app windows.
+        case .desktop: panel.level = Self.desktopLevel
         case .normal: panel.level = .normal
         case .floating: panel.level = .floating
         }
         var behavior: NSWindow.CollectionBehavior = [.ignoresCycle, .fullScreenDisallowsTiling]
-        if w.allSpaces || w.overFullscreen { behavior.insert(.canJoinAllSpaces) }
-        if w.layer == .desktop { behavior.insert(.stationary) }
-        if w.overFullscreen {
+        if w.allSpaces || (w.overFullscreen && !desktop) { behavior.insert(.canJoinAllSpaces) }
+        // Stationary: stays put like the wallpaper in Mission Control and when windows move aside to show the desktop.
+        if desktop || w.layer == .desktop { behavior.insert(.stationary) }
+        if w.overFullscreen && !desktop {
             behavior.formUnion([.fullScreenAuxiliary, .canJoinAllApplications])
         } else {
             behavior.insert(.auxiliary) // Utility window: stays out of Stage Manager sets.
@@ -142,10 +150,12 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         panel.ignoresMouseEvents = w.clickThrough
         if ui.locked != w.locked { ui.locked = w.locked }
         if ui.hovering && w.clickThrough { ui.hovering = false }
-        panel.appearance = Self.appearance(for: store.settings.theme)
+        panel.appearance = systemLook ? MacDesktop.systemAppearance : Self.appearance(for: store.settings.theme)
         applyFrame()
         applyVisibility()
     }
+
+    static let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
 
     static func appearance(for theme: Theme) -> NSAppearance? {
         switch theme {
@@ -294,11 +304,66 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+/// What macOS says about the desktop. There is no public API for the desktop widget settings (System Settings ›
+/// Desktop & Dock › Widgets); they are read from the Window Manager's preferences, whose keys are undocumented, so
+/// anything missing reads as "show". Changes arrive by key-value observing (cfprefsd forwards other processes'
+/// writes), and appearance changes by the distributed notification macOS posts: no polling.
+final class MacDesktop: NSObject {
+    static let shared = MacDesktop()
+    private static let keys = ["GloballyEnabled", "StandardHideWidgets", "StageManagerHideWidgets"]
+    private let windowManager = UserDefaults(suiteName: "com.apple.WindowManager")
+    private var handlers: [() -> Void] = []
+
+    private override init() {
+        super.init()
+        Self.keys.forEach { windowManager?.addObserver(self, forKeyPath: $0, options: [], context: nil) }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+                                                            object: nil, queue: .main) { [weak self] _ in self?.changed() }
+    }
+
+    func onChange(_ handler: @escaping () -> Void) { handlers.append(handler) }
+
+    /// "Show Widgets: On Desktop" (or "In Stage Manager" while Stage Manager is on) is off.
+    var widgetsHidden: Bool {
+        guard let d = windowManager else { return false }
+        return d.bool(forKey: d.bool(forKey: "GloballyEnabled") ? "StageManagerHideWidgets" : "StandardHideWidgets")
+    }
+
+    /// The macOS light/dark setting, also while Auralis's own theme overrides the app's appearance.
+    static var systemAppearance: NSAppearance? {
+        NSAppearance(named: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .darkAqua : .aqua)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+                               context: UnsafeMutableRawPointer?) {
+        DispatchQueue.main.async { [weak self] in self?.changed() }
+    }
+
+    private func changed() { handlers.forEach { $0() } }
+}
+
 final class ArtworkWidgetController: WidgetWindowController {
     init(store: SettingsStore, session: MusicSessionManager) {
         super.init(name: "Mini Player", store: store, session: session, settingsPath: \.artwork, margin: 24)
         setContent(MiniPlayerView(session: session, store: store, ui: ui, actions: actions, margin: margin))
+        MacDesktop.shared.onChange { [weak self] in self?.apply() }
         apply()
+    }
+
+    override var desktopMode: Bool { store.settings.miniIsDesktop }
+    override var systemLook: Bool { store.settings.miniUsesSystemLook }
+
+    override func apply() {
+        let s = store.settings
+        autoHidden = s.miniIsDesktop && s.miniFollowWidgetSettings && MacDesktop.shared.widgetsHidden
+        super.apply()
+    }
+
+    override func addMenuItems(to menu: NSMenu) {
+        menu.addItem(ClosureMenuItem("Desktop Widget", checked: store.settings.miniIsDesktop) { [weak self] in
+            guard let self else { return }
+            self.store.settings.setMiniMode(self.store.settings.miniIsDesktop ? .floating : .desktop)
+        })
     }
 
     override func contentSize(_ settings: Settings) -> CGSize { MiniPlayerMetrics(settings).size }
