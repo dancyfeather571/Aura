@@ -240,9 +240,8 @@ struct EdgeLyricsView: View {
                     .frame(width: side, height: side)
                     .clipShape(RoundedRectangle(cornerRadius: side * 0.18, style: .continuous))
             }
-            // Lines wrap at exactly the room left beside the artwork, and as many as fit the height show.
-            EdgeLyricLines(session: session, settings: store.settings, reduceMotion: reduceMotion,
-                           room: CGSize(width: max(40, size.width - 32 - (side > 0 ? side + 12 : 0)), height: size.height - 24))
+            // Lines wrap at exactly the room left beside the artwork.
+            EdgeLyricLines(session: session, settings: store.settings, reduceMotion: reduceMotion)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -297,30 +296,8 @@ private struct GripHint: View {
     }
 }
 
-/// Which lines fit around the one being sung, measured with the same Core Text layout the lines draw with.
+/// Text sizes that fit the banner, measured with the same Core Text layout the lines draw with.
 enum EdgeLyricFit {
-    /// The lines shown, from `count` lines whose heights `height` gives, `spacing` apart, in `available` points.
-    /// `current` (-1 before the first line, for the ♪ placeholder) always shows; then lines are added one at a
-    /// time, next and previous in turn, while each fits whole. A side that has no room left stops growing.
-    static func range(current: Int, count: Int, spacing: CGFloat, available: CGFloat, height: (Int) -> CGFloat) -> ClosedRange<Int> {
-        var lo = current, hi = current, used = height(current)
-        var open = (next: true, previous: true), nextTurn = true
-        while open.next || open.previous {
-            let next = open.next && (nextTurn || !open.previous)
-            let i = next ? hi + 1 : lo - 1
-            if i >= 0, i < count, used + spacing + height(i) <= available {
-                used += spacing + height(i)
-                if next { hi = i } else { lo = i }
-                nextTurn.toggle()
-            } else if next {
-                open.next = false
-            } else {
-                open.previous = false
-            }
-        }
-        return lo...hi
-    }
-
     /// The text size at which `text` fits `room` (at most `size`, at least half of it): unusually long lines are set
     /// smaller rather than cut off.
     static func size(for text: String, look: LyricLook, room: CGSize) -> CGFloat {
@@ -331,26 +308,13 @@ enum EdgeLyricFit {
         }
         return fitted.size
     }
-
-    /// The lines to show and the look to draw them with (smaller only if the line being sung wouldn't fit).
-    static func shown(lines: [LyricLine], current: Int?, look: LyricLook, room: CGSize, others: Bool) -> (range: ClosedRange<Int>, look: LyricLook) {
-        var look = look
-        let i = current ?? -1
-        if i >= 0 { look.size = EdgeLyricFit.size(for: LyricLineLayerView.shown(lines[i]), look: look, room: room) }
-        func height(_ j: Int) -> CGFloat {
-            j < 0 ? look.size * 1.4 : LyricTextLayout.cached(LyricLineLayerView.shown(lines[j]), look: look, width: room.width).size.height
-        }
-        guard others else { return (i...i, look) }
-        return (EdgeLyricFit.range(current: i, count: lines.count, spacing: look.lineSpacing, available: room.height, height: height), look)
-    }
 }
 
-/// The line being sung (with the shared highlight) and as many lines around it as the banner has room for.
+/// The line being sung (with the shared highlight) and the lines around it, as many as the banner shows.
 private struct EdgeLyricLines: View {
     let session: MusicSessionManager
     let settings: Settings
     let reduceMotion: Bool
-    let room: CGSize
 
     var body: some View {
         let e = settings.edgeLyrics
@@ -358,31 +322,13 @@ private struct EdgeLyricLines: View {
         look.size = e.fontSize
         look.weight = e.weight
         look.centered = false
-        let still = look.animation == .still
         return Group {
             if case .synced(let lines, _) = session.lyrics.state, let current = session.current {
                 let playback = session.lyrics.playback(current)
                 FollowingLyrics(lines: lines, playback: playback) { i in
-                    let shown = EdgeLyricFit.shown(lines: lines, current: i, look: look, room: room, others: e.showNext)
-                    VStack(alignment: .leading, spacing: shown.look.lineSpacing) {
-                        ForEach(Array(shown.range), id: \.self) { j in
-                            Group {
-                                if j >= 0 {
-                                    LyricLineView(line: lines[j], next: j + 1 < lines.count ? lines[j + 1].time : nil, look: shown.look,
-                                                  playback: j == i ? playback : nil)
-                                        .equatable()
-                                } else {
-                                    Text("♪").font(.system(size: shown.look.size, weight: .semibold)).foregroundStyle(.secondary)
-                                        .frame(height: shown.look.size * 1.4)
-                                }
-                            }
-                            .transition(still ? .identity : .opacity)
-                        }
-                    }
-                    // Not clipped here: the line grows a little while sung, into the banner's padding.
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .animation(still ? nil : .spring(duration: 0.3 + 0.3 * look.smoothness, bounce: 0.1), value: i)
-                    .animation(still ? nil : .easeOut(duration: 0.2), value: shown.range)
+                    // Reaches into the banner's side padding: the sung line grows a little and glows there.
+                    LyricStack(lines: lines, current: i, playback: playback, look: look, inset: 16, alone: !e.showNext, fit: true)
+                        .padding(.horizontal, -16)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 2) {

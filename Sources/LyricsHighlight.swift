@@ -1,5 +1,5 @@
+import Accelerate
 import AppKit
-import CoreImage
 import QuartzCore
 import SwiftUI
 
@@ -193,30 +193,9 @@ struct LyricNote: Equatable {
 
 // MARK: - View
 
-/// One lyric line in the Lyrics Window. Drawn once into layer contents; the line being sung gets a bright copy and a
+/// One lyric line of a `LyricStack`. Drawn once into layer contents; the line being sung gets a bright copy and a
 /// blurred glow, revealed by gradient masks that Core Animation moves along each row. The window server plays the
 /// sweep, so Auralis does no per-frame work, and nothing else in the window redraws.
-struct LyricLineView: NSViewRepresentable, Equatable {
-    let line: LyricLine
-    /// When the next line starts: where this line's highlight must have finished.
-    let next: TimeInterval?
-    let look: LyricLook
-    /// Only the line being sung gets the playback state; every other line stays equal across updates.
-    let playback: PlaybackSnapshot?
-
-    func makeNSView(context: Context) -> LyricLineLayerView { LyricLineLayerView() }
-
-    func updateNSView(_ view: LyricLineLayerView, context: Context) {
-        view.update(line: line, next: next, look: look, playback: playback)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LyricLineLayerView, context: Context) -> CGSize? {
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 300
-        return CGSize(width: width, height: LyricTextLayout.cached(LyricLineLayerView.shown(line), look: look, width: width).size.height)
-    }
-}
-
-
 final class LyricLineLayerView: NSView {
     /// One row of a line without word timing (or with progressive illumination off): glow under bright text, lit as
     /// a whole. Line timing says when the line starts, not when each word does, so nothing sweeps across it.
@@ -291,7 +270,6 @@ final class LyricLineLayerView: NSView {
     private var synced: (media: CFTimeInterval, position: TimeInterval, rate: Double, playing: Bool)?
 
     static let dimmed: Float = 0.32
-    private static let context = CIContext()
     private static let still: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
     /// A letter's pose eases back to rest when the line ends; per-frame poses disable actions.
     private static let settle: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -322,6 +300,8 @@ final class LyricLineLayerView: NSView {
     }
 
     func update(line: LyricLine, next: TimeInterval?, look: LyricLook, playback: PlaybackSnapshot?) {
+        // Lines that aren't being sung are handed the same values on every playback update: nothing to do.
+        guard line != self.line || next != self.next || look != self.look || playback != self.playback else { return }
         self.line = line
         self.next = next
         self.look = look
@@ -332,6 +312,15 @@ final class LyricLineLayerView: NSView {
     override func layout() {
         super.layout()
         refresh()
+    }
+
+    /// Draws the highlight now, while nothing is moving, so the line lights on cue without that work.
+    func prepare() {
+        guard playback == nil, look != nil, bounds.width > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        draw(lit: true)
+        CATransaction.commit()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -439,10 +428,23 @@ final class LyricLineLayerView: NSView {
         return context.makeImage()
     }
 
-    private func blurred(_ image: CGImage, radius: CGFloat) -> CGImage? {
-        let input = CIImage(cgImage: image)
-        let output = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
-        return Self.context.createCGImage(output, from: input.extent)
+    private func blurred(_ image: CGImage, radius: CGFloat) -> CGImage? { Self.blur(image, sigma: radius) }
+
+    /// A Gaussian blur of `sigma` pixels, approximated by three box passes on the CPU, edges extended. Core Image did
+    /// this on the GPU, but a round trip per word made lighting a line stall the main thread for tens of milliseconds.
+    static func blur(_ image: CGImage, sigma: CGFloat) -> CGImage? {
+        guard let format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)),
+              var a = try? vImage_Buffer(cgImage: image, format: format),
+              var b = try? vImage_Buffer(width: Int(a.width), height: Int(a.height), bitsPerPixel: 32) else { return nil }
+        defer { a.free(); b.free() }
+        // The box width whose three passes match the Gaussian's spread; odd, so it stays centered.
+        let box = UInt32(max(1, Int((sqrt(4 * sigma * sigma + 1)).rounded())) | 1)
+        let flags = vImage_Flags(kvImageEdgeExtend)
+        vImageBoxConvolve_ARGB8888(&a, &b, nil, 0, 0, box, box, nil, flags)
+        vImageBoxConvolve_ARGB8888(&b, &a, nil, 0, 0, box, box, nil, flags)
+        vImageBoxConvolve_ARGB8888(&a, &b, nil, 0, 0, box, box, nil, flags)
+        return try? b.createCGImage(format: format)
     }
 
     private func glowImage(_ image: CGImage?, scale: CGFloat) -> CGImage? {
@@ -876,6 +878,7 @@ final class LyricLineLayerView: NSView {
 
     private func setLit(_ opacity: Float, base baseOpacity: Float, scale: CGFloat, animated: Bool) {
         guard lit.opacity != opacity || base.opacity != baseOpacity || content.transform.m11 != scale else { return }
+        if opacity > 0 && lit.opacity == 0 { LyricMotionProbe.watch(self) }
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(opacity > 0 ? ease(0.3) : ease(0.5))
@@ -914,5 +917,224 @@ final class LyricLineLayerView: NSView {
         stage.timeOffset = position
         stage.speed = playback.isPlaying ? Float(playback.rate) : 0
         CATransaction.commit()
+    }
+}
+
+// MARK: - Stack
+
+/// Timed lines as one stack that glides so the line being sung sits at the middle: the Lyrics Window, Edge Lyrics and
+/// Unified Player all scroll with it. The glide is Core Animation's, played by the window server at the display's own
+/// refresh rate, so it stays smooth whatever the main thread is doing (lighting the new line, reactive effects).
+struct LyricStack: View {
+    let lines: [LyricLine]
+    let current: Int?
+    let playback: PlaybackSnapshot
+    let look: LyricLook
+    var inset: CGFloat = 16
+    var alone = false
+    var fit = false
+
+    var body: some View {
+        LyricStackLines(lines: lines, current: current, playback: playback, look: look, inset: inset, alone: alone, fit: fit)
+            // Lines fade out at the top and bottom instead of being cut off, short of where the sung line sits.
+            .mask {
+                GeometryReader { proxy in
+                    let h = max(proxy.size.height, 1)
+                    let band = alone ? 0 : min(0.12, max(0, (h - look.size * 3) / 2) / h)
+                    LinearGradient(stops: [.init(color: band > 0 ? .clear : .black, location: 0), .init(color: .black, location: band),
+                                           .init(color: .black, location: 1 - band), .init(color: band > 0 ? .clear : .black, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+    }
+}
+
+private struct LyricStackLines: NSViewRepresentable {
+    let lines: [LyricLine]
+    let current: Int?
+    let playback: PlaybackSnapshot
+    let look: LyricLook
+    /// Room beside the lines for the glow and the sung line's growth.
+    var inset: CGFloat = 16
+    /// Only the line being sung shows; the others fade away as they leave (Edge Lyrics with other lines off).
+    var alone = false
+    /// A line too tall for the view is set smaller (Edge Lyrics).
+    var fit = false
+
+    func makeNSView(context: Context) -> LyricStackView { LyricStackView() }
+
+    func updateNSView(_ view: LyricStackView, context: Context) {
+        view.update(LyricStackView.Content(lines: lines, look: look, inset: inset, alone: alone, fit: fit), current: current, playback: playback)
+    }
+}
+
+final class LyricStackView: NSView {
+    struct Content: Equatable {
+        var lines: [LyricLine]
+        var look: LyricLook
+        var inset: CGFloat
+        var alone: Bool
+        var fit: Bool
+    }
+
+    private(set) var content = Content(lines: [], look: LyricLook(Settings(), artwork: nil, reduceMotion: false), inset: 0, alone: false, fit: false)
+    private var current: Int?
+    private var playback: PlaybackSnapshot?
+    /// Each line's top, height and text size, for `measured`'s content and size.
+    private var tops: [CGFloat] = []
+    private var heights: [CGFloat] = []
+    private var sizes: [CGFloat] = []
+    private var measured: (content: Content, size: CGSize)?
+    /// Only lines on screen (or about to be) have views. Keyed by line index, so a line keeps its view as it moves.
+    private(set) var views: [Int: LyricLineLayerView] = [:]
+    /// The stack's resting offset: where the glide is headed.
+    private(set) var offset: CGFloat = 0
+    private var glides = 0
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        place(animated: false)
+    }
+
+    func update(_ content: Content, current: Int?, playback: PlaybackSnapshot) {
+        let previous = self.current, sameLines = content.lines == self.content.lines
+        self.content = content
+        self.current = current
+        self.playback = playback
+        // One line on: glide. A seek, a jump back, new lyrics: straight there, never through unrelated lines.
+        let next = (previous ?? -1) + 1
+        place(animated: sameLines && current != previous && (current ?? 0) == next, reset: !sameLines)
+    }
+
+    /// Where line `i`'s middle sits in the stack, and the offset that brings it to the view's middle.
+    func offset(for i: Int?) -> CGFloat {
+        guard !tops.isEmpty else { return 0 }
+        let i = min(max(i ?? 0, 0), tops.count - 1)
+        return (bounds.height / 2 - (tops[i] + heights[i] / 2)).rounded()
+    }
+
+    private func measure() {
+        guard measured?.content != content || measured?.size != bounds.size else { return }
+        let look = content.look, width = max(1, bounds.width - content.inset * 2)
+        sizes = content.lines.map { line in
+            content.fit ? EdgeLyricFit.size(for: LyricLineLayerView.shown(line), look: look, room: CGSize(width: width, height: bounds.height)) : look.size
+        }
+        var y: CGFloat = 0
+        tops = []
+        heights = []
+        for (line, size) in zip(content.lines, sizes) {
+            var fitted = look
+            fitted.size = size
+            let height = LyricTextLayout.cached(LyricLineLayerView.shown(line), look: fitted, width: width).size.height
+            tops.append(y)
+            heights.append(height)
+            y += height + look.lineSpacing
+        }
+        measured = (content, bounds.size)
+    }
+
+    private func place(animated: Bool, reset: Bool = false) {
+        guard let layer, bounds.width > 0, bounds.height > 0 else { return }
+        if reset {
+            views.values.forEach { $0.removeFromSuperview() }
+            views = [:]
+        }
+        measure()
+        let target = offset(for: current)
+        let still = content.look.animation == .still
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if target != offset {
+            if animated && !still && window != nil {
+                glide(from: offset - target)
+            } else {
+                layer.removeAnimations(forKeyPathPrefix: "glide")
+                // Reduce Motion: the change is a quick fade, never a slide.
+                if still && animated {
+                    let change = CATransition()
+                    change.type = .fade
+                    change.duration = 0.2
+                    layer.add(change, forKey: kCATransition)
+                }
+            }
+            offset = target
+            layer.sublayerTransform = CATransform3DMakeTranslation(0, target, 0)
+        }
+        layoutLines(previous: animated ? offset(for: current.map { $0 - 1 }) : target)
+        CATransaction.commit()
+        if animated { prepareNext() }
+    }
+
+    /// Glides from `distance` away to rest, on top of any glide still under way: each one is additive, so a new line
+    /// arriving mid-glide carries on from where the stack is, at the speed it's moving, instead of restarting.
+    private func glide(from distance: CGFloat) {
+        let look = content.look
+        let spring = CASpringAnimation(perceptualDuration: 0.35 + 0.35 * look.smoothness, bounce: 0.08)
+        spring.keyPath = "sublayerTransform.translation.y"
+        spring.isAdditive = true
+        spring.fromValue = distance
+        spring.toValue = 0
+        spring.duration = spring.settlingDuration
+        glides += 1
+        layer?.add(spring, forKey: "glide-\(glides)")
+    }
+
+    /// Lines within a screen of what's visible now or after the glide get views; the rest let theirs go.
+    private func layoutLines(previous: CGFloat) {
+        let width = max(1, bounds.width - content.inset * 2)
+        let low = -max(offset, previous) - bounds.height, high = -min(offset, previous) + bounds.height * 2
+        let wanted = content.lines.indices.filter { tops[$0] + heights[$0] >= low && tops[$0] <= high }
+        for (i, view) in views where !wanted.contains(i) {
+            view.removeFromSuperview()
+            views[i] = nil
+        }
+        for i in wanted {
+            let view = views[i] ?? {
+                let view = LyricLineLayerView()
+                addSubview(view)
+                views[i] = view
+                return view
+            }()
+            view.frame = CGRect(x: content.inset, y: tops[i], width: width, height: heights[i])
+            var look = content.look
+            look.size = sizes[i]
+            view.update(line: content.lines[i], next: i + 1 < content.lines.count ? content.lines[i + 1].time : nil, look: look,
+                        playback: i == current ? playback : nil)
+            let shown: CGFloat = !content.alone || i == (current ?? 0) ? 1 : 0
+            if view.alphaValue != shown {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = content.look.animation == .still || window == nil ? 0 : 0.3 + 0.3 * content.look.smoothness
+                    view.animator().alphaValue = shown
+                }
+            }
+        }
+    }
+
+    /// Once the glide has settled, the next line draws its highlight ahead of time, so lighting it on cue costs nothing
+    /// and never holds up the frame it starts on.
+    private func prepareNext() {
+        guard let next = current.map({ $0 + 1 }) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, self.current == next - 1 else { return }
+            self.views[next]?.prepare()
+        }
+    }
+}
+
+private extension CALayer {
+    func removeAnimations(forKeyPathPrefix prefix: String) {
+        animationKeys()?.filter { $0.hasPrefix(prefix) }.forEach(removeAnimation)
     }
 }

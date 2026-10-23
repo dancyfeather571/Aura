@@ -284,20 +284,6 @@ final class EdgeLyricsTests: XCTestCase {
 
     // MARK: Adaptive lines
 
-    func testLinesFillTheRoomOnlyWithWholeLines() {
-        let h: (Int) -> CGFloat = { _ in 20 }
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 25, height: h), 5...5, "small: just the sung line")
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 49, height: h), 5...5, "no half lines")
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 50, height: h), 5...6, "next line first")
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 80, height: h), 4...6)
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 230, height: h), 2...9, "next, previous, next, …")
-        XCTAssertEqual(EdgeLyricFit.range(current: 0, count: 3, spacing: 10, available: 1000, height: h), 0...2, "everything, when it all fits")
-        XCTAssertEqual(EdgeLyricFit.range(current: -1, count: 3, spacing: 10, available: 50, height: h), -1...0, "before the first line: ♪, then it")
-        // A tall (wrapped) next line that doesn't fit leaves room for the previous one.
-        let wrapped: (Int) -> CGFloat = { $0 == 6 ? 60 : 20 }
-        XCTAssertEqual(EdgeLyricFit.range(current: 5, count: 20, spacing: 10, available: 50, height: wrapped), 4...5)
-    }
-
     func testLongLinesAreSetSmallerToFit() {
         var look = LyricLook(Settings(), artwork: nil, reduceMotion: false)
         look.size = 24
@@ -307,14 +293,6 @@ final class EdgeLyricsTests: XCTestCase {
         XCTAssertLessThan(size, 24)
         XCTAssertGreaterThanOrEqual(size, 12, "never below half the size")
         XCTAssertEqual(EdgeLyricFit.size(for: "Short", look: look, room: room), 24, "lines that fit keep their size")
-        // More room, more lines: measured with the same layout the lines draw with.
-        let lines = (0..<30).map { LyricLine(time: Double($0), text: "Line number \($0)") }
-        func count(_ height: CGFloat) -> Int {
-            EdgeLyricFit.shown(lines: lines, current: 10, look: look, room: CGSize(width: 300, height: height), others: true).range.count
-        }
-        XCTAssertEqual(count(40), 1)
-        XCTAssertGreaterThan(count(200), 1)
-        XCTAssertGreaterThan(count(800), count(200))
     }
 
     // MARK: Unified Player

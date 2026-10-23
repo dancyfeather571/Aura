@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import XCTest
 @testable import Auralis
 
@@ -470,4 +471,32 @@ final class LyricsHighlightRenderTests: XCTestCase {
         content.sublayers?.forEach { render($0, in: out) }
         return out.makeImage()!
     }
+
+    /// The glow's CPU blur looks like the Gaussian it replaced: same spread, same brightness, nothing shifted.
+    func testGlowBlurMatchesAGaussian() throws {
+        let text = LyricTextLayout(text: "Glow", font: .boldSystemFont(ofSize: 40), width: 200, centered: false)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 240, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.white.cgColor)
+        context.textPosition = CGPoint(x: 20, y: 40)
+        CTLineDraw(text.rows[0].line, context)
+        let image = try XCTUnwrap(context.makeImage())
+        let sigma: CGFloat = 12
+        let ours = try XCTUnwrap(LyricLineLayerView.blur(image, sigma: sigma))
+        let input = CIImage(cgImage: image)
+        let reference = try XCTUnwrap(CIContext().createCGImage(input.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: input.extent),
+                                                                 from: input.extent))
+        func alpha(_ image: CGImage) -> [Double] {
+            var pixels = [UInt8](repeating: 0, count: 240 * 120 * 4)
+            let c = CGContext(data: &pixels, width: 240, height: 120, bitsPerComponent: 8, bytesPerRow: 240 * 4,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.draw(image, in: CGRect(x: 0, y: 0, width: 240, height: 120))
+            return stride(from: 3, to: pixels.count, by: 4).map { Double(pixels[$0]) / 255 }
+        }
+        let a = alpha(ours), b = alpha(reference)
+        let difference = zip(a, b).map { abs($0 - $1) }.reduce(0, +) / Double(a.count)
+        XCTAssertLessThan(difference, 0.01, "on average within 1% of the Gaussian")
+        XCTAssertEqual(a.reduce(0, +), b.reduce(0, +), accuracy: b.reduce(0, +) * 0.03, "the same total glow")
+    }
+
 }

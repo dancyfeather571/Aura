@@ -672,7 +672,7 @@ struct SyncedLyrics: View {
             return look
         }()
         FollowingLyrics(lines: lines, playback: playback) { current in
-            SyncedLines(lines: lines, current: current, playback: playback, look: look, animation: reduceMotion ? nil : settings.animation(0.4))
+            SyncedLines(lines: lines, current: current, playback: playback, look: look)
         }
     }
 }
@@ -716,44 +716,21 @@ struct FollowingLyrics<Content: View>: View {
     }
 }
 
-/// The timed lines, scrolled so the current one stays centered. Lines are Equatable and only the current one sees
-/// playback updates, so a position update re-renders that one line and nothing else.
+/// The timed lines, gliding so the current one stays centered (`LyricStack`). Only the current line sees playback
+/// updates, so a position update re-renders that one line and nothing else.
 private struct SyncedLines: View {
     let lines: [LyricLine]
     let current: Int?
     let playback: PlaybackSnapshot
     let look: LyricLook
-    let animation: Animation?
 
     var body: some View {
-        GeometryReader { proxy in
-            ScrollViewReader { scroller in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: look.centered ? .center : .leading, spacing: look.lineSpacing) {
-                        ForEach(lines.indices, id: \.self) { i in
-                            LyricLineView(line: lines[i], next: i + 1 < lines.count ? lines[i + 1].time : nil, look: look,
-                                          playback: i == current ? playback : nil)
-                                .equatable()
-                                .id(i)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, proxy.size.height / 2)
+        LyricStack(lines: lines, current: current, playback: playback, look: look)
+            .onChange(of: current) { old, line in
+                if let line, let old, line > old, let position = playback.position() {
+                    LyricTimingDiagnostics.shared.line(step: line - old, lateness: position + LyricLine.lead - lines[line].time)
                 }
-                // Lines fade out at the edges instead of being cut off.
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
-                                             .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
-                                     startPoint: .top, endPoint: .bottom))
-                .onChange(of: current) { old, line in
-                    if let line, let old, line > old, let position = playback.position() {
-                        LyricTimingDiagnostics.shared.line(step: line - old, lateness: position + LyricLine.lead - lines[line].time)
-                    }
-                    withAnimation(animation) { scroller.scrollTo(line ?? 0, anchor: .center) }
-                }
-                .onChange(of: lines) { scroller.scrollTo(current ?? 0, anchor: .center) }
-                .onAppear { scroller.scrollTo(current ?? 0, anchor: .center) }
             }
-        }
     }
 }
 
