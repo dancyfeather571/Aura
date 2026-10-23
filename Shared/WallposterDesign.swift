@@ -188,9 +188,20 @@ enum WallposterLink {
 }
 
 extension WidgetFamily {
-    static let posterFamilies: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge]
+    /// Every size Wallposter offers; the portrait one from macOS 27.
+    static var posterFamilies: [WidgetFamily] {
+        var all: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge]
+        if #available(macOS 27.0, *) { all.append(.systemExtraLargePortrait) }
+        return all
+    }
+
+    var isPortraitPoster: Bool {
+        if #available(macOS 27.0, *) { return self == .systemExtraLargePortrait }
+        return false
+    }
 
     var name: String {
+        if isPortraitPoster { return "extraLargePortrait" }
         switch self {
         case .systemSmall: return "small"
         case .systemMedium: return "medium"
@@ -205,6 +216,7 @@ extension WidgetFamily {
     }
 
     var title: String {
+        if isPortraitPoster { return "Portrait" }
         switch self {
         case .systemSmall: return "Small"
         case .systemMedium: return "Medium"
@@ -216,6 +228,7 @@ extension WidgetFamily {
     /// The widget's size on the desktop, in points. macOS varies these slightly by display; close enough to lay
     /// the preview out as the widget will be.
     var posterSize: CGSize {
+        if isPortraitPoster { return CGSize(width: 344, height: 704) } // As macOS 27.0.1 lays it out (chronod).
         switch self {
         case .systemSmall: return CGSize(width: 170, height: 170)
         case .systemMedium: return CGSize(width: 364, height: 170)

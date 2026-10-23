@@ -176,6 +176,11 @@ struct WallposterEditorView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(width: min(previewBox.width, 380))
+            Text("Previews the design at each widget size. A placed widget keeps its size; choose one when adding it in Edit Widgets.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(width: min(previewBox.width, 380))
         }
         .padding(.horizontal, 20)
         .padding(.top, 34)

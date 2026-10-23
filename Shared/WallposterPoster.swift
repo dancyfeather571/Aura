@@ -77,6 +77,8 @@ struct WallposterLayout: Equatable {
     var lines: [Line] = []
     /// Details beside the artwork (a wide widget), bottom-aligned with it.
     var beside = false
+    /// A poster taller than its cover is wide (Portrait): the cover stays square and the details are centered beneath.
+    var portrait = false
 
     /// Artwork across the full width is fine up to this shape; past it the details go beside it (Fitted).
     static let widestArt: CGFloat = 1.6
@@ -107,8 +109,14 @@ struct WallposterLayout: Equatable {
         let infoHeight = max(content.height * share, height(.title) + height(.artist))
         let artHeight = content.height - infoHeight - gap
         if style.infoPlacement == .below || content.width / max(artHeight, 1) <= Self.widestArt {
-            art = CGRect(x: content.minX, y: content.minY, width: content.width, height: max(0, artHeight))
-            info = CGRect(x: content.minX, y: art.maxY + gap, width: content.width, height: infoHeight)
+            // Never taller than wide: on a portrait poster the cover stays whole across the width, and the details
+            // take the height it leaves. Every other size has less room than that, so nothing changes for them.
+            let height = min(max(0, artHeight), content.width)
+            portrait = height < artHeight
+            art = CGRect(x: content.minX, y: content.minY, width: content.width, height: height)
+            info = CGRect(x: content.minX, y: art.maxY + gap, width: content.width, height: portrait ? content.maxY - art.maxY - gap : infoHeight)
+            // With height to spare, the title can be a size bigger.
+            if portrait { titleSize = Self.clampTitle(content.width * 0.09 * scale) }
         } else {
             // Beside: square artwork at full height, the details in the column it leaves.
             beside = true
@@ -118,6 +126,11 @@ struct WallposterLayout: Equatable {
             titleSize = Self.clampTitle(min(info.width * 0.085, content.height * 0.16) * scale)
         }
         fill(style)
+        // A portrait poster's details sit centered in the room under the cover, not against it with paper below.
+        if portrait {
+            info.origin.y += max(0, (info.height - textHeight) / 2)
+            info.size.height = textHeight
+        }
     }
 
     private static func clampTitle(_ size: CGFloat) -> CGFloat { min(max(size.rounded(), minTitle), 40) }

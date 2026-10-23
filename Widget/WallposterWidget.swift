@@ -18,7 +18,7 @@ struct WallposterWidget: Widget {
         }
         .configurationDisplayName("Wallposter")
         .description("The album that's playing, as a poster.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+        .supportedFamilies(WidgetFamily.posterFamilies)
         // The poster runs to the widget's edge; its frame and paper are its margins.
         .contentMarginsDisabled()
     }

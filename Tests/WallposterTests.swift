@@ -34,6 +34,26 @@ final class WallposterTests: XCTestCase {
         XCTAssertEqual(layout(.systemLarge).lines, [.title, .artist, .rule, .album, .details])
     }
 
+    func testPortraitKeepsTheCoverSquareWithTheDetailsCenteredBeneath() throws {
+        guard #available(macOS 27.0, *) else { throw XCTSkip("Portrait widgets need macOS 27") }
+        XCTAssertTrue(WidgetFamily.posterFamilies.contains(.systemExtraLargePortrait))
+        let portrait = layout(.systemExtraLargePortrait)
+        XCTAssertEqual(WidgetFamily.systemExtraLargePortrait.posterSize, CGSize(width: 344, height: 704))
+        XCTAssertTrue(portrait.portrait)
+        XCTAssertFalse(portrait.beside)
+        XCTAssertEqual(portrait.art.width, portrait.art.height, "the cover isn't cropped to a tall shape")
+        XCTAssertEqual(portrait.art.width, portrait.paper.width - portrait.padding * 2, "and spans the paper")
+        // Centered in the room the cover leaves: the space above the details is the space below plus the gap after the cover.
+        let above = portrait.info.minY - portrait.art.maxY, below = portrait.paper.height - portrait.padding - portrait.info.maxY
+        XCTAssertGreaterThan(below, 100, "the details aren't pushed against the cover or the bottom")
+        XCTAssertEqual(above - below, max(6, (portrait.padding * 0.8).rounded()), accuracy: 0.5, "details centered in the room under the cover")
+        XCTAssertEqual(portrait.lines, [.title, .artist, .rule, .album, .details])
+        XCTAssertGreaterThan(portrait.titleSize, layout(.systemLarge).titleSize, "a size bigger with the room to spare")
+        for family in [WidgetFamily.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge] {
+            XCTAssertFalse(layout(family).portrait, "\(family.title) is laid out as before")
+        }
+    }
+
     func testWideSizesPutTheDetailsBesideUnlessAskedForBelow() {
         for family in [WidgetFamily.systemMedium, .systemExtraLarge] {
             let fitted = layout(family)
