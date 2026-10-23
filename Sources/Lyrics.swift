@@ -326,12 +326,42 @@ enum LRCLIB {
 /// Finds lyrics for the current song while something shows them, and publishes them on `session.lyrics`.
 /// Order: a `.lrc` file beside a local Music track, lyrics embedded in Music, then LRCLIB if allowed.
 /// Spotify and Apple Music don't offer their licensed lyrics to other apps, so nothing else is used.
+/// The recording lyrics were found for. Title and artist alone also match a live take, a remix or another album's
+/// version, whose timing differs. Album and duration tell those apart, but only when both sides know them: a source
+/// that leaves one out (or fills it in a moment later) still gets the same song's lyrics.
+struct LyricsIdentity: Equatable {
+    var key: String
+    var album: String?
+    var duration: TimeInterval?
+
+    init(_ snapshot: PlaybackSnapshot) {
+        key = LyricsService.key(snapshot)
+        album = snapshot.album.map(LyricsService.fold).flatMap { $0.isEmpty ? nil : $0 }
+        duration = snapshot.duration
+    }
+
+    /// Durations within 2 s are the same recording, the tolerance Music's own lyrics cache matches with.
+    func sameRecording(_ other: LyricsIdentity) -> Bool {
+        guard key == other.key else { return false }
+        if let album, let otherAlbum = other.album, album != otherAlbum { return false }
+        if let duration, let otherDuration = other.duration, abs(duration - otherDuration) > 2 { return false }
+        return true
+    }
+
+    func filled(from other: LyricsIdentity) -> LyricsIdentity {
+        var result = self
+        result.album = album ?? other.album
+        result.duration = duration ?? other.duration
+        return result
+    }
+}
+
 final class LyricsService {
     private let store: SettingsStore
     private let session: MusicSessionManager
-    private var key: String?
+    private var identity: LyricsIdentity?
     private var task: Task<Void, Never>?
-    private var cache: [String: LyricsState] = [:]
+    private var cache: [(identity: LyricsIdentity, state: LyricsState)] = []
     /// Re-reads the player every few seconds while timed lyrics are shown, so a seek the player didn't announce
     /// (and the system session didn't catch) is picked up quickly.
     private var follow: Timer?
@@ -345,7 +375,7 @@ final class LyricsService {
             guard let self, old.lyricsWanted != new.lyricsWanted || old.lyricsOnline != new.lyricsOnline
                     || old.lyricsAppleMusicCache != new.lyricsAppleMusicCache else { return }
             if old.lyricsOnline != new.lyricsOnline || old.lyricsAppleMusicCache != new.lyricsAppleMusicCache { self.cache.removeAll() }
-            self.key = nil
+            self.identity = nil
             self.refresh()
         }
         trackSession()
@@ -360,13 +390,17 @@ final class LyricsService {
 
     /// Same song across a source switch or metadata refresh: same key, no new lookup.
     static func key(_ snapshot: PlaybackSnapshot) -> String {
-        [snapshot.title, snapshot.artist].map { ($0 ?? "").lowercased().filter { $0.isLetter || $0.isNumber } }.joined(separator: "|")
+        [snapshot.title, snapshot.artist].map { fold($0 ?? "") }.joined(separator: "|")
     }
+
+    static func fold(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
 
     private func trackSession() {
         withObservationTracking {
             _ = session.current?.title
             _ = session.current?.artist
+            _ = session.current?.album
+            _ = session.current?.duration
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.refresh(); self?.trackSession() }
         }
@@ -376,49 +410,53 @@ final class LyricsService {
         let model = session.lyrics
         guard store.settings.lyricsWanted else {
             task?.cancel()
-            key = nil
+            identity = nil
             model.state = .off
             return
         }
         guard let snapshot = session.current, snapshot.title != nil else {
             task?.cancel()
-            key = nil
+            identity = nil
             model.state = .unavailable("Nothing is playing.")
             return
         }
-        let key = Self.key(snapshot)
-        guard key != self.key else { return }
-        self.key = key
+        let identity = LyricsIdentity(snapshot)
+        // A metadata refresh that only fills in the album or duration is the same recording: keep its lyrics.
+        if let current = self.identity, current.sameRecording(identity) { self.identity = current.filled(from: identity); return }
+        self.identity = identity
         task?.cancel()
         let appleCache = store.settings.lyricsAppleMusicCache
-        if let cached = cache[key] { model.state = cached; return }
+        if let cached = cache.last(where: { $0.identity.sameRecording(identity) }) { model.state = cached.state; return }
         model.state = .loading
         model.appleMusic = nil
         let online = store.settings.lyricsOnline
         let music = session.provider(.appleMusic) as? ScriptableAppProvider
         task = Task { @MainActor [weak self] in
             let (state, apple) = await Self.lookup(snapshot, music: music, online: online, appleCache: appleCache)
-            guard let self, !Task.isCancelled, self.key == key else { return }
-            self.publish(state, apple: apple, key: key)
+            guard let self, !Task.isCancelled, self.isCurrent(identity) else { return }
+            self.publish(state, apple: apple, identity: identity)
             // Music may save a song's lyrics a moment after it starts; look again a couple of times, quietly,
             // and switch over if they turn up. The fallback stays on screen meanwhile.
             guard apple == .notCached, let track = Self.appleTrack(snapshot) else { return }
             for delay in [4.0, 12.0] {
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, self.key == key else { return }
+                guard !Task.isCancelled, self.isCurrent(identity) else { return }
                 if case .found(let found) = await AppleMusicLyricsCache.shared.lyrics(for: track),
                    found.hasWordTiming || !self.session.lyrics.state.isSynced {
-                    self.publish(found, apple: .found(found), key: key)
+                    self.publish(found, apple: .found(found), identity: identity)
                     return
                 }
             }
         }
     }
 
-    private func publish(_ state: LyricsState, apple: AppleMusicLyricsCache.Result?, key: String) {
+    private func isCurrent(_ identity: LyricsIdentity) -> Bool { self.identity?.sameRecording(identity) == true }
+
+    private func publish(_ state: LyricsState, apple: AppleMusicLyricsCache.Result?, identity: LyricsIdentity) {
         if case .failed = state {} else {
             if cache.count > 100 { cache.removeAll() }
-            cache[key] = state
+            cache.removeAll { $0.identity == identity }
+            cache.append((identity, state))
         }
         session.lyrics.state = state
         session.lyrics.appleMusic = apple.map { Self.describe($0, using: state) }

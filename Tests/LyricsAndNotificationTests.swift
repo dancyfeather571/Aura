@@ -117,6 +117,22 @@ final class LyricsTests: XCTestCase {
         b.provider = .system
         b.trackID = "other-id"
         XCTAssertEqual(LyricsService.key(a), LyricsService.key(b))
+        XCTAssertTrue(LyricsIdentity(a).sameRecording(LyricsIdentity(b)))
+    }
+
+    func testOtherRecordingsOfTheSameSongGetTheirOwnLyrics() {
+        func song(album: String?, duration: TimeInterval?) -> LyricsIdentity {
+            LyricsIdentity(PlaybackSnapshot(provider: .appleMusic, appName: "Music", title: "Breathe", artist: "Artist",
+                                            album: album, isPlaying: true, duration: duration, elapsed: 0))
+        }
+        let studio = song(album: "Studio", duration: 200)
+        XCTAssertFalse(studio.sameRecording(song(album: "Live at Wembley", duration: 200)), "other album")
+        XCTAssertFalse(studio.sameRecording(song(album: "Studio", duration: 260)), "extended mix on the same album")
+        XCTAssertTrue(studio.sameRecording(song(album: "studio", duration: 201.5)), "case and rounding")
+        XCTAssertTrue(studio.sameRecording(song(album: nil, duration: nil)), "a source that doesn't report them")
+        XCTAssertTrue(song(album: nil, duration: nil).sameRecording(studio))
+        let filled = song(album: nil, duration: nil).filled(from: studio)
+        XCTAssertFalse(filled.sameRecording(song(album: "Live at Wembley", duration: 200)), "filled-in album still counts")
     }
 
     func testOffByDefault() {
