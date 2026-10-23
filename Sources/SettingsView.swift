@@ -638,13 +638,18 @@ private struct MiniPlayerPane: View {
                 Text("Both").tag(DesktopLabel.both)
                 Text("Hidden").tag(DesktopLabel.hidden)
             }
+            Picker("Playback controls", selection: $store.settings.miniDesktopControls) {
+                Text("Show on hover").tag(ControlsMode.hover)
+                Text("Always").tag(ControlsMode.always)
+                Text("Never").tag(ControlsMode.never)
+            }
             LabeledContent("Finder icon size", value: "\(Int(options.iconSize)) pt")
             LabeledContent("Finder text size", value: "\(Int(options.textSize)) pt, label \(options.labelOnBottom ? "below" : "beside") the icon")
             LabeledContent("Avoid Finder's icons", value: AXIsProcessTrusted() ? "On" : "Needs Accessibility access")
         } header: {
             Text("Desktop item")
         } footer: {
-            Note("Size, spacing, text size and label position follow Finder › View › Show View Options on the desktop. Click to select, double-click to play or pause, drag to move; playback controls appear on hover. Finder doesn't know about the item, so it won't make room for it: if one of its icons lands on the item's cell, Auralis moves to the nearest free cell and returns when the cell is free.")
+            Note("Size, spacing, text size and label position follow Finder › View › Show View Options on the desktop. Click to select, double-click to play or pause (also with controls off), drag to move. Finder doesn't know about the item, so it won't make room for it: if one of its icons lands on the item's cell, Auralis moves to the nearest free cell and returns when the cell is free.")
         }
         Section {
             Toggle("Match macOS appearance", isOn: $store.settings.miniMatchSystem)

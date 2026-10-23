@@ -309,7 +309,7 @@ struct DesktopItemView: View {
                 .fill(Color.white.opacity(model.selected ? 0.22 : 0.01))
                 .allowsHitTesting(false) // Clicks go to the interaction view behind.
             artwork(s, side: side).shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-            if ui.hovering, session.current != nil {
+            if session.current != nil, s.miniDesktopControls == .always || (s.miniDesktopControls == .hover && ui.hovering) {
                 TransportControls(session: session, size: max(12, side * 0.24), accent: s.miniAccentColor, spacing: 0,
                                   style: s.artworkControlStyle, plain: true, maxWidth: side - 6)
                     .padding(.horizontal, 3)

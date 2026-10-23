@@ -160,6 +160,8 @@ struct Settings: Codable, Equatable {
     /// Desktop mode has its own layout, one of `MiniPlayerLayout.desktopLayouts`.
     var miniDesktopLayout = MiniPlayerLayout.spinningCD
     var miniDesktopLabel = DesktopLabel.both
+    /// Desktop mode's own playback controls setting, separate from Floating's `controlsMode`.
+    var miniDesktopControls = ControlsMode.hover
 
     // Dock companion
     var dock = WidgetWindowSettings(cornerRadius: 14)

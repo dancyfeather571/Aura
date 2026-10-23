@@ -99,5 +99,8 @@ final class DesktopGridTests: XCTestCase {
         s.miniLayout = .horizontal
         s.setMiniMode(.desktop)
         XCTAssertEqual(s.miniLayout, .horizontal, "Floating keeps its own layout")
+        XCTAssertEqual(s.miniDesktopControls, .hover)
+        s.miniDesktopControls = .never
+        XCTAssertEqual(s.controlsMode, Settings().controlsMode, "each mode has its own controls setting")
     }
 }
