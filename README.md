@@ -2,10 +2,13 @@
 
 *Aura: a macbook app that lets you OWN your software. Customize your home screen mac to make it your own.*
 
-A native macOS (Swift, SwiftUI, AppKit) menu bar utility with two music widgets inspired by Seelen UI:
+A native macOS (Swift, SwiftUI, AppKit) menu bar utility for whatever music is playing, inspired by Seelen UI:
 
-- **Mini Player** (formerly the artwork widget): a floating, resizable player in 11 layouts, from the original album cover to spinning discs and compact bars.
+- **Mini Player** (formerly the artwork widget): a floating, resizable player in 11 layouts, from the original album cover to spinning discs and compact bars, or a Finder-style desktop item.
 - **Dock companion**: a compact `[Art] [Title / Artist] [⏮ ⏯ ⏭]` bar that places itself next to the Dock.
+- **Synchronized lyrics**: Apple Music's own word timing, Sweep / Fade / Static styles and audio-reactive effects, in a
+  Lyrics Window, Edge Lyrics banner, the notch, the Mini Player, or a fullscreen Unified Player.
+- Also: Dynamic Notch, menu bar player, Dock icon artwork, decorative visualizer, song notifications.
 
 No Electron, no web views, no third-party dependencies.
 
@@ -32,7 +35,11 @@ Headless check of what every provider sees:
 ```sh
 build/Build/Products/Release/Auralis.app/Contents/MacOS/Auralis --diagnose
 build/Build/Products/Release/Auralis.app/Contents/MacOS/Auralis --diagnose --send next   # or togglePlayPause, play, pause, previous
+build/Build/Products/Release/Auralis.app/Contents/MacOS/Auralis --listen com.apple.Music 10  # reactive lyrics' audio numbers, lag, CPU
 ```
+
+`AURALIS_MOTION_PROBE=1` in the environment logs how smoothly lyric lines move each display frame
+(`log stream --predicate 'category == "LyricMotion"'`); off, it costs nothing.
 
 ## Supported players
 
@@ -86,6 +93,9 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 - **While placed next to the Dock, the companion shows and hides with it** (auto-hide, full-screen apps). Whether
   the Dock is showing is read from its window's on-screen state; the check runs when the cursor enters or leaves the
   Dock area or a Space changes, so it trails the Dock by roughly 0.3–0.5 s. A manually placed companion always shows.
+- **System Audio Recording** (only with Reactive lyrics on, Settings › Lyrics & Notifications): a Core Audio process tap on the
+  playing app alone, analyzed in memory, never recorded, saved or sent. Without it, effects say why they're inactive
+  and lyrics still play normally.
 - **Launch at login** uses `SMAppService`. If macOS asks for approval: System Settings › General › Login Items.
 
 ## Features
@@ -124,6 +134,26 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
   can match the album artwork, follow the system accent color, or use a custom color. Speed is shared (Appearance ›
   Visualizer). It's a **decorative animation**, not driven by the audio: it plays while music plays, settles when
   paused, and goes flat when stopped. Core Animation plays it, so it adds almost no CPU.
+- **Lyrics** (off by default; Settings › Lyrics & Notifications). Sources, best first: Music's own word-timed lyrics
+  from its local cache (Apple Music playback), a `.lrc` beside a local track, lyrics saved in Music, then LRCLIB
+  (opt-in, line-timed). Lyrics are remembered per recording: the same title and artist on another album or at
+  another length (a live take, a remix) is looked up again. Offset, font, color, weight, alignment.
+  - **Styles**: Sweep (the fill follows each word's timing), Fade, Static. Held notes swell (Swell Size).
+  - **Reactive lyrics** (Off / Manual / Dynamic): Swell, Jitter, Radiance, Wave, Impact and Shimmer driven by the
+    playing app's audio; Dynamic picks levels from loudness, bass, flux and onsets. Timing always comes from the lyrics;
+    audio never moves a word.
+  - **Surfaces**: Lyrics Window, a caption under the Mini Player, the notch, Edge Lyrics, Unified Player. Lines glide
+    with one Core Animation stack shared by every surface.
+- **Edge Lyrics**: a banner on the left or right screen edge. Two-finger swipe toward the edge hides it to a handle;
+  swipe in (reveal zone: handle only, medium, large) or click to bring it back. Drag to move along the edge, drag
+  its edges to resize up to the whole screen, which opens Unified Player.
+- **Unified Player**: native fullscreen on the Edge Lyrics display with artwork, title, progress and controls beside
+  or above the synced lyrics. While it shows, the other lyric and player windows step aside, unchanged. Esc, the
+  green button or ⌃⌘F leave it.
+- **Dynamic Notch**: a compact player in the camera housing that opens on hover or click (pill on notch-less displays).
+- **Menu bar**: optional Controls and Player items beside the Auralis icon.
+- **Secondary buttons**: Shuffle, Loop, Favorite, Volume, Copy Song Link where the source supports them.
+- **Scrolling text** for long titles and artists, per surface. Song notifications as a banner or in the notch.
 - Window modes per widget: Desktop (behind windows), Normal, Always on top. Optionally on all Spaces, and
   optionally over full-screen apps (`.fullScreenAuxiliary` + `.canJoinAllApplications`). Otherwise the
   widget is `.auxiliary`, which keeps it out of Stage Manager sets.
@@ -151,7 +181,16 @@ Auralis. This would sit behind the same `MusicProvider` protocol.
 | `Visualizer.swift` | `VisualizerSource` (decorative levels; the hook for real audio later), Core Animation `VisualizerView`, placements |
 | `DockTile.swift` | `DockTileRenderer` (Core Graphics icon styles; static disc layers cached) and `DockTileController` (activation policy, spin timer) |
 | `WidgetViews.swift` | SwiftUI views and AppKit bridges (drag/hover/menu layer, resize grip, glass/blur backdrop) |
-| `SettingsView.swift`, `GlobalShortcutManager.swift`, `AuralisApp.swift` | Settings UI, hotkey, app entry/coordinator/menu bar |
+| `DesktopItem.swift` | Mini Player Desktop mode: follows Finder's desktop grid and View Options |
+| `SpinClock.swift`, `Marquee.swift` | One rotation timeline for every spinning disc; scrolling text |
+| `MenuBar.swift`, `Notch.swift`, `Notifications.swift` | Menu bar Controls/Player items, Dynamic Notch, song notifications |
+| `Lyrics.swift` | Lyric model, LRC parser, LRCLIB, `LyricsService` (source order, per-recording cache), `LyricCursor`, Lyrics Window |
+| `AppleMusicLyrics.swift` | Read-only reader for Music's cached word-timed TTML |
+| `LyricsHighlight.swift` | Lyric styles and layers (`LyricLineLayerView`), sweep keyframes, `LyricStack` glide |
+| `LyricAudio.swift`, `LyricReactor.swift` | Per-app audio capture and features; reactive effect levels (Manual / Dynamic) |
+| `EdgeLyrics.swift`, `UnifiedPlayer.swift` | Edge Lyrics banner (layout, swipes, resize); fullscreen Unified Player |
+| `LyricMotionProbe.swift` | Opt-in frame-by-frame lyric motion log |
+| `SettingsView.swift`, `GlobalShortcutManager.swift`, `AuralisApp.swift` | Settings UI, hotkey, app entry/coordinator/menu bar, `--diagnose`/`--listen` |
 
 The playback controller and the provider-priority logic live inside the session manager and `SourceSelection`;
 separate classes would add a layer without adding behavior.
@@ -170,7 +209,15 @@ color is computed once per cover. The Square layout's progress line ticks only w
   macOS doesn't allow overlays in every exclusive full-screen mode (for example some games).
 - Music's AppleScript `previous track` restarts the current track in some playback contexts (seen with
   streamed tracks); Auralis passes the command through unchanged.
-- The 20–24 pt transparent margin around each widget (where its shadow is drawn) still catches clicks.
+- The transparent margin around the Mini Player, Dock companion, Lyrics Window and desktop item (where shadows
+  and glow are drawn) passes clicks to the window underneath: the window ignores the mouse while the pointer is over
+  it. The Dock companion keeps its 6 pt grab ring. Edge Lyrics takes clicks in its whole window by design (a swipe
+  must keep landing while the banner slides), and a song banner's 16 pt margin still catches clicks for the few
+  seconds it shows.
+- Music's lyrics cache and the MediaRemote helper are private and undocumented; either may break with a macOS or
+  Music update. Lyrics then fall back to the other sources and Diagnostics says why. Apple's and LRCLIB's lyrics
+  aren't licensed for redistribution: a commercial release needs a licensed provider. Spotify shares no lyrics.
+- Reactive lyrics need System Audio Recording permission; the decorative visualizer still doesn't follow the audio.
 - The Dock icon is a picture the Dock draws, so nothing interactive can run inside it, and it returns to the default
   icon when Auralis quits. A spinning disc costs about 3% CPU in Auralis plus 4% in the Dock process (measured on
   Apple Silicon), only while playing. Static styles cost nothing between track changes. See `ROADMAP.md`.

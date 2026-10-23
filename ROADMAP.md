@@ -12,7 +12,12 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 | 4.5 | Secondary buttons: Shuffle, Loop (off/all/one), Favorite, Volume, Copy Song Link; up to 5 a side, editor + preview | **Done** |
 | 5 | Dynamic Notch: compact + open player, hover/click with delay, per-display, sizes, notch-less fallback, full-screen aware | **Done** |
 | 6 | Lyrics (window, Mini Player and notch line; synced or static) and song notifications (banner or notch) | **Done** |
-| 7 | Real audio-reactive visualizer (only if enabled; investigate first) | Next |
+| 6.1 | Lyric sync fixes; Sweep / Fade / Static; held-note swell; Apple Music word timing from Music's cache | **Done** |
+| 6.2 | Edge Lyrics: swipe to hide, reveal zone, drag to move, resize to full screen | **Done** |
+| 6.3 | Reactive lyrics: per-app audio capture, Swell, Jitter, Radiance, Wave, Impact, Shimmer, Dynamic mode | **Done** |
+| 6.4 | Unified Player; one Core Animation `LyricStack` gliding lines on every surface | **Done** |
+| 6.5 | Desktop mode, scrolling text, synchronized spinning discs, Aura app icon | **Done** |
+| 7 | Real audio-reactive visualizer (only if enabled). The capture it needs exists: `LyricAudio` | Next |
 
 ## Shared building blocks
 
@@ -77,8 +82,16 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
 - **Haptics (notch phase).** `NSHapticFeedbackManager` only reaches Force Touch trackpads, and only while a finger is on
   the trackpad. Offer it only for hover via a built-in or Magic Trackpad, and label it that way.
 - **Audio-reactive visualizer.** On macOS 14.2+, Core Audio process taps (`AudioHardwareCreateProcessTap`) can read a
-  player's output. They need the "System Audio Recording" permission, so they belong behind an explicit toggle. The
-  decorative mode comes first.
+  player's output. They need the "System Audio Recording" permission, so they belong behind an explicit toggle.
+  `LyricAudioCapture` already does this for Reactive lyrics (only the playing app, no sub-devices, started on demand,
+  features stamped with when they're heard); phase 7 should feed `VisualizerSource` from the same `LyricAudio`.
+- **Lyrics cache identity.** `LyricsService` remembers lyrics per recording (`LyricsIdentity`): title and artist, plus
+  album and duration (within 2 s) when both sides report them. A source that omits them, like a browser session,
+  still matches; a live take or another album's version doesn't.
+- **Click margins.** The window server only passes clicks through fully transparent pixels, so a SwiftUI shadow in a
+  widget's margin caught them. `WidgetWindowController` toggles `ignoresMouseEvents` from pointer moves (a tracking area
+  on the window, a global mouse-moved monitor while the pointer is elsewhere; no permission needed), never while a
+  button is held, so dragging and resizing keep the pointer.
 - **Apple Music lyrics (Music's cache).** For songs playing in Music, `AppleMusicLyricsCache` reads the word-timed
   TTML Music already downloaded: `~/Library/Caches/com.apple.Music/Cache.db` (opened read-only) rows whose request is
   `syllable-lyrics`, bodies inline or in `fsCachedData/`. Every word has a begin and end; background vocals (`x-bg`)
