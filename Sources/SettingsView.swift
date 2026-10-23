@@ -348,6 +348,27 @@ private struct ScaledPreview<Content: View>: View {
     }
 }
 
+/// A real view of a fixed size, scaled down (never up) to the width it's offered, its height following. Unlike a
+/// fixed frame it never asks for more width than the pane has, so it can't widen the pane past the window.
+private struct WidthFittedPreview<Content: View>: View {
+    let size: CGSize
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        GeometryReader { geo in
+            let scale = min(1, geo.size.width / size.width)
+            content
+                .frame(width: size.width, height: size.height)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
+                .allowsHitTesting(false)
+        }
+        .aspectRatio(size.width / size.height, contentMode: .fit)
+        .frame(maxWidth: size.width)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 private extension ProviderKind {
     static var selectable: [ProviderKind] { [.spotify, .appleMusic, .system] }
 }
@@ -865,17 +886,21 @@ private struct WallposterPane: View {
             PaneHeader(pane: .wallposter, summary: "The album that's playing as a poster: a macOS widget for your desktop or Notification Center. Bigger, it gains whitespace and more lines; smaller, it simplifies down to title, artist and artwork.",
                        toggle: ("Share the current song with Wallposter widgets", $store.settings.wallposterSharing))
             Section {
-                // Roughly the small, medium and large widgets.
-                HStack(alignment: .bottom, spacing: 14) {
-                    ForEach([CGSize(width: 120, height: 120), CGSize(width: 254, height: 120), CGSize(width: 254, height: 266)], id: \.height.self) { size in
-                        PosterView(track: track ?? .sample, artwork: session.artwork, style: PosterStyle())
-                            .frame(width: size.width, height: size.height)
-                            .containerShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                // Roughly the small, medium and large widgets, scaled to the pane: at their own size they're wider
+                // than the pane, which then pushed the sidebar and the controls out of the window.
+                WidthFittedPreview(size: CGSize(width: 120 + 254 + 254 + 14 * 2, height: 266)) {
+                    HStack(alignment: .bottom, spacing: 14) {
+                        // By position: two sizes share a width and two a height.
+                        ForEach(Array([CGSize(width: 120, height: 120), CGSize(width: 254, height: 120), CGSize(width: 254, height: 266)].enumerated()),
+                                id: \.offset) { _, size in
+                            PosterView(track: track ?? .sample, artwork: session.artwork, style: PosterStyle())
+                                .frame(width: size.width, height: size.height)
+                                .containerShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             }
             Section {
