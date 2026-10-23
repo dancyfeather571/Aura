@@ -88,6 +88,7 @@ final class WallposterEditorController: NSObject, NSWindowDelegate {
     }
 
     private func present(_ window: NSWindow) {
+        NSApp.unhide(nil) // Activating doesn't show a hidden app's windows.
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -187,6 +188,12 @@ struct WallposterEditorView: View {
         Form {
             Section {
                 Toggle("Artwork only", isOn: $edit.draft.artworkOnly)
+                if !edit.draft.artworkOnly {
+                    Picker("Layout", selection: $edit.draft.composition) {
+                        Text("Poster on a wall").tag(PosterComposition.portrait)
+                        Text("Fill the widget").tag(PosterComposition.fill)
+                    }
+                }
             }
             if !edit.draft.artworkOnly {
                 Section("Poster") {
@@ -200,21 +207,56 @@ struct WallposterEditorView: View {
                     Toggle("Length and player", isOn: $edit.draft.showDetails)
                 }
                 Section("Frame") {
-                    Toggle("Frame", isOn: $edit.draft.frame)
+                    Picker("Frame", selection: frameChoice) {
+                        Text("None").tag(PosterFrameStyle?.none)
+                        ForEach(PosterFrameStyle.allCases, id: \.self) { Text($0.title).tag(PosterFrameStyle?.some($0)) }
+                    }
                     if edit.draft.frame {
                         swatches
-                        LabeledContent("Thickness") {
-                            HStack {
-                                Slider(value: $edit.draft.frameThickness, in: PosterDesign.thicknessRange, step: 1)
-                                Text("\(Int(edit.draft.frameThickness))").monospacedDigit().foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
+                        slider("Thickness", $edit.draft.frameThickness, PosterDesign.thicknessRange, step: 1) { "\(Int($0))" }
+                        if edit.draft.frameStyle != .flat {
+                            slider("Depth", $edit.draft.depth)
+                            Picker("Finish", selection: $edit.draft.glossy) {
+                                Text("Matte").tag(false)
+                                Text("Glossy").tag(true)
                             }
+                            .pickerStyle(.segmented)
                         }
+                        slider("Recess", $edit.draft.recess)
+                    }
+                    if edit.draft.composition == .portrait {
+                        slider("Shadow", $edit.draft.shadow)
+                    }
+                }
+                Section("Glass") {
+                    Toggle("Glass", isOn: $edit.draft.glass)
+                    if edit.draft.glass {
+                        slider("Reflection", $edit.draft.reflection)
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .padding(.top, 22)
+    }
+
+    /// None turns the frame off; any style turns it on in that style.
+    private var frameChoice: Binding<PosterFrameStyle?> {
+        Binding(get: { edit.draft.frame ? edit.draft.frameStyle : nil },
+                set: { style in
+                    edit.draft.frame = style != nil
+                    if let style { edit.draft.frameStyle = style }
+                })
+    }
+
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double> = 0...1, step: Double = 0.05,
+                        format: @escaping (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Slider(value: value, in: range, step: step)
+                Text(format(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+            }
+        }
     }
 
     private var swatches: some View {

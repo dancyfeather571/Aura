@@ -71,7 +71,13 @@ private struct WallposterEntryView: View {
 
     var body: some View {
         PosterView(track: entry.track, artwork: entry.artwork, style: entry.style)
-            .containerBackground(for: .widget) { Color(nsColor: entry.style.containerColor) }
+            .containerBackground(for: .widget) {
+                if PosterScene(size: family.posterSize, style: entry.style).fills {
+                    Color(nsColor: entry.style.containerColor)
+                } else {
+                    PosterWall()
+                }
+            }
             .widgetURL(WallposterLink.edit(design: entry.designID, family: family))
     }
 }
