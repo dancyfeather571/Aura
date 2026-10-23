@@ -1,5 +1,7 @@
 # Auralis
 
+*Aura: a macbook app that lets you OWN your software. Customize your home screen mac to make it your own.*
+
 A native macOS (Swift, SwiftUI, AppKit) menu bar utility with two music widgets inspired by Seelen UI:
 
 - **Mini Player** (formerly the artwork widget): a floating, resizable player in 11 layouts, from the original album cover to spinning discs and compact bars.
