@@ -304,6 +304,11 @@ struct Settings: Codable, Equatable {
     var lyricsSustain = true
     /// How much a held note enlarges at most (0.08 = 8%).
     var lyricsSwellSize = 0.08
+    /// Effects that react to the music's sound (needs System Audio Recording permission while on).
+    var lyricsReactive = LyricReactiveMode.off
+    var lyricsEffects = LyricEffects()
+    /// How strongly Dynamic applies the effects overall (0...1).
+    var lyricsDynamicIntensity = 0.6
     var lyricsColor = LyricColor.automatic
     var lyricsHex = "#FFD60A"
     var lyricsWeight = LyricWeight.bold

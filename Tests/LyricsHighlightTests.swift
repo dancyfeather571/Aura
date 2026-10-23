@@ -378,7 +378,31 @@ final class LyricsHighlightRenderTests: XCTestCase {
             settings.lyricsSwellSize = swell
             frame(held, next: 26, at: 22.3)
         }
+        // Reactive (Dynamic, simulated audio): quiet verse, loud chorus three frames apart, a held note.
         settings = Settings()
+        settings.lyricsReactive = .dynamic
+        settings.lyricsSwellSize = 0.3
+        settings.lyricsDynamicIntensity = 1
+        func reactive(_ line: LyricLine, next: TimeInterval?, song: TimeInterval, at position: TimeInterval) {
+            var look = LyricLook(settings, artwork: NSColor(srgbRed: 0.85, green: 0.25, blue: 0.3, alpha: 1), reduceMotion: false)
+            look.reactive?.simulated = true
+            let width: CGFloat = 320
+            let height = LyricTextLayout(text: line.text, font: look.font, width: width, centered: look.centered).size.height
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            let view = LyricLineLayerView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            window.contentView = view
+            view.update(line: line, next: next, look: look, playback: PlaybackSnapshot(provider: .demo, appName: "D", title: "T", artist: nil, album: nil, isPlaying: false, duration: 999, elapsed: position - LyricLine.lead))
+            let mixer = ReactiveMixer()
+            var host = 1000.0
+            // Let the levels ease in, ending exactly at `song` on the simulated script.
+            for i in stride(from: 60, through: 0, by: -1) { host += 1 / 60.0; view.react(song: song - Double(i) / 60, host: host, mixer: mixer) }
+            frames.append(compose(view))
+        }
+        let shout = LyricLine(time: 0, text: "Shout it out loud tonight")
+        reactive(shout, next: nil, song: 2, at: 1)
+        for t in [13.0, 13.1, 13.2] { reactive(shout, next: nil, song: t, at: 1) }
+        reactive(held, next: 26, song: 22.3, at: 22.3)
         settings.lyricsAlignment = .center
         for (i, line) in real.prefix(3).enumerated() {
             frame(line, next: real[i + 1].time, at: line.time + 1.2)
@@ -417,7 +441,11 @@ final class LyricsHighlightRenderTests: XCTestCase {
             if let gradient = model as? CAGradientLayer {
                 gradient.presentation()?.render(in: c) ?? gradient.render(in: c)
             } else if let image = layer.contents.map({ $0 as! CGImage }) {
-                c.draw(image, in: layer.bounds)
+                // A slice of a shared image (reactive letters): crop to the layer's contentsRect.
+                let r = layer.contentsRect, w = CGFloat(image.width)
+                let slice = r == CGRect(x: 0, y: 0, width: 1, height: 1) ? image
+                    : image.cropping(to: CGRect(x: (r.minX * w).rounded(), y: 0, width: (r.width * w).rounded(), height: CGFloat(image.height)))
+                if let slice { c.draw(slice, in: layer.bounds) }
             }
             model.sublayers?.forEach { render($0, in: c) }
             if let mask = model.mask {

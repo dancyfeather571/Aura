@@ -10,6 +10,35 @@ enum LyricAnimation: String, Codable, CaseIterable { case sweep, fade, still }
 enum LyricColor: String, Codable, CaseIterable { case automatic, artwork, systemAccent, custom }
 enum LyricWeight: String, Codable, CaseIterable { case medium, semibold, bold, heavy }
 enum LyricAlignment: String, Codable, CaseIterable { case leading, center }
+/// Effects that follow the music's sound, on top of the animation style. Manual: each effect at its own settings.
+/// Dynamic: Auralis picks how much of each from what it measures, within each effect's maximum.
+enum LyricReactiveMode: String, Codable, CaseIterable { case off, manual, dynamic }
+
+/// One reactive effect. `amount` is its strength (Dynamic's maximum); `rate` is its speed (spread for Radiance,
+/// recovery for Impact); `sensitivity` is how strongly the sound drives it.
+struct LyricEffect: Codable, Equatable {
+    var enabled = true
+    var amount = 0.5
+    var rate = 0.5
+    var sensitivity = 0.5
+}
+
+struct LyricEffects: Codable, Equatable {
+    var jitter = LyricEffect()
+    var radiance = LyricEffect(amount: 0.6)
+    var wave = LyricEffect(amount: 0.4)
+    var impact = LyricEffect()
+    var shimmer = LyricEffect(amount: 0.4)
+}
+
+/// Reactive effects as a lyric line needs them. `simulated`: driven by `SimulatedAudio` (the settings preview), never
+/// by capture.
+struct ReactiveLook: Equatable {
+    var mode: LyricReactiveMode
+    var effects: LyricEffects
+    var intensity: Double
+    var simulated = false
+}
 
 /// Everything a lyric line needs to draw itself, resolved from Settings (and Reduce Motion) once per render.
 struct LyricLook: Equatable {
@@ -26,6 +55,8 @@ struct LyricLook: Equatable {
     var sustain: Bool
     /// How much a held note enlarges at most: 0.08 = 8%.
     var swell: Double
+    /// nil: no reactive effects (off, or Reduce Motion, which keeps only the still glow).
+    var reactive: ReactiveLook?
     /// 0...1: how soft the highlight's edge is and how gently lines and words ease in and out. Never moves timing.
     var smoothness: Double
 
@@ -47,6 +78,8 @@ struct LyricLook: Equatable {
         animation = still ? .still : s.lyricsAnimation
         sustain = s.lyricsSustain && !still
         swell = min(max(s.lyricsSwellSize, Settings.lyricsSwellRange.lowerBound), Settings.lyricsSwellRange.upperBound)
+        reactive = s.lyricsReactive == .off || still ? nil
+            : ReactiveLook(mode: s.lyricsReactive, effects: s.lyricsEffects, intensity: min(max(s.lyricsDynamicIntensity, 0), 1))
         smoothness = min(max(s.lyricsSmoothness, 0), 1)
     }
 
@@ -59,7 +92,11 @@ struct LyricLook: Equatable {
     }
 
     /// Room between lines so a swelling word never reaches the next line: the default swell fits the usual spacing.
-    var lineSpacing: CGFloat { size * (0.6 + 0.6 * CGFloat(sustain ? max(0, swell - 0.08) : 0)) }
+    var lineSpacing: CGFloat {
+        let swelling = sustain ? max(0, swell - 0.08) : 0
+        // Jitter, Wave and Impact move letters up to about a quarter of the text size.
+        return size * (0.6 + 0.6 * CGFloat(swelling) + (reactive == nil ? 0 : 0.25))
+    }
 }
 
 // MARK: - Layout
@@ -203,6 +240,28 @@ final class LyricLineLayerView: NSView {
         var row = 0
     }
 
+    /// One letter of a line with reactive effects: slices of the row's shared images, so it can move on its own.
+    /// `layer` places it, `react` carries its pose, and the word's sweep reaches it through `mask`.
+    private struct LitLetter {
+        let layer = CALayer()
+        let react = CALayer()
+        let dim = CALayer()
+        let bright = CALayer()
+        let fill = CALayer()
+        let mask = CAGradientLayer()
+    }
+
+    /// The glow under a word (or, without word timing, a row) of a reactive line. Letters move over it; it only
+    /// swells with its word and brightens and widens with Radiance. `sheen` is Shimmer's band of extra glow.
+    private struct LitHalo {
+        let layer = CALayer()
+        let glow = CALayer()
+        let boost = CALayer()
+        let sheen = CALayer()
+        let band = CAGradientLayer()
+        let mask = CAGradientLayer()
+    }
+
     /// Holds everything, scaled up a little while the line is sung.
     private let content = CALayer()
     /// The line at rest, dimmed.
@@ -215,6 +274,12 @@ final class LyricLineLayerView: NSView {
     private let stage = CALayer()
     private var rows: [LitRow] = []
     private var words: [LitWord] = []
+    private var letters: [LitLetter] = []
+    private var halos: [LitHalo] = []
+    private var geometry: (letters: [LyricReactor.Letter], words: [LyricReactor.Word], halos: [LyricReactor.Halo]) = ([], [], [])
+    private var link: CADisplayLink?
+    /// Holding live audio capture open (`LyricAudio.want`).
+    private var listening = false
 
     private var line = LyricLine(time: 0, text: "")
     private var next: TimeInterval?
@@ -228,6 +293,8 @@ final class LyricLineLayerView: NSView {
     static let dimmed: Float = 0.32
     private static let context = CIContext()
     private static let still: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
+    /// A letter's pose eases back to rest when the line ends; per-frame poses disable actions.
+    private static let settle: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
 
     static func shown(_ line: LyricLine) -> String { line.text.isEmpty ? "♪" : line.text }
 
@@ -248,6 +315,11 @@ final class LyricLineLayerView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopReacting(animated: false) }
+    }
 
     func update(line: LyricLine, next: TimeInterval?, look: LyricLook, playback: PlaybackSnapshot?) {
         self.line = line
@@ -281,10 +353,16 @@ final class LyricLineLayerView: NSView {
     /// Easing scaled by smoothness: `base` seconds at the default, from about half to one and a half times that.
     private func ease(_ base: Double) -> Double { base * (0.5 + (look?.smoothness ?? 0.5)) }
 
-    /// Word by word (and held notes) when the line has word timing and the style is Sweep; otherwise by row.
-    private var byWord: Bool {
+    /// Word timing and the Sweep style: the highlight crosses each word as it's sung.
+    private var sweeping: Bool {
         look?.animation == .sweep && line.hasWordTiming && !line.text.isEmpty
     }
+
+    /// Word by word (and held notes) when sweeping without reactive effects; otherwise by row (or by letter).
+    private var byWord: Bool { sweeping && look?.reactive == nil }
+
+    /// Reactive effects: by letter, whatever the timing.
+    private var reactive: Bool { look?.reactive != nil && !line.text.isEmpty }
 
     private func refresh() {
         guard let look, bounds.width > 0 else { return }
@@ -317,7 +395,13 @@ final class LyricLineLayerView: NSView {
         release()
         if wantLit {
             let bright = look.color?.cgColor ?? label
-            if byWord { buildWords(layout, dim: label, bright: bright, scale: scale) } else { buildRows(layout, bright: bright, scale: scale) }
+            if reactive {
+                buildLetters(layout, dim: label, bright: bright, scale: scale)
+            } else if byWord {
+                buildWords(layout, dim: label, bright: bright, scale: scale)
+            } else {
+                buildRows(layout, bright: bright, scale: scale)
+            }
             synced = nil
         }
         drawn = (key, wantLit)
@@ -327,6 +411,9 @@ final class LyricLineLayerView: NSView {
         stage.sublayers?.forEach { $0.removeFromSuperlayer() }
         rows = []
         words = []
+        letters = []
+        halos = []
+        geometry = ([], [], [])
     }
 
     /// `rows` of the line in `color`, with `margin` around them, optionally only the stretch `clip` of a single row
@@ -527,21 +614,261 @@ final class LyricLineLayerView: NSView {
         word.layer.zPosition = 1
     }
 
+    // MARK: By letter (reactive effects)
+
+    private var restingGlow: Float { Float(look.map { $0.glow > 0 ? min(1, $0.glow * 1.25) : 0 } ?? 0) }
+
+    /// Each row is drawn once (dim and bright); every letter shows its slice of those images through `contentsRect`,
+    /// so splitting a line into letters costs layers, not drawing. Spaces ride with the letter before them, and a
+    /// row's first and last letters take its margins, so the slices tile the row exactly. Glow is drawn per word as
+    /// in Sweep (per row without word timing), under the letters.
+    private func buildLetters(_ layout: LyricTextLayout, dim: CGColor, bright: CGColor, scale: CGFloat) {
+        guard let look, let reactive = look.reactive else { return }
+        let text = line.text as NSString, units = Array(line.text.utf16)
+        func isSpace(_ unit: UInt16) -> Bool { unit == 32 || unit == 9 }
+        let notes = sweeping ? LyricSweep.notes(line, next: next) : []
+        let imageWidth = layout.size.width + pad * 2
+        let glows = look.glow > 0 || reactive.effects.radiance.enabled || reactive.effects.shimmer.enabled
+        func top(_ r: Int) -> CGFloat { layout.size.height - CGFloat(r + 1) * layout.rowHeight }
+        func offset(_ row: LyricTextLayout.Row, _ index: Int) -> CGFloat { min(max(CTLineGetOffsetForStringIndex(row.line, index, nil), 0), row.width) }
+        func x(_ row: LyricTextLayout.Row, _ index: Int) -> CGFloat { pad + row.x + offset(row, index) }
+        // Each timed word's row and letters' extent.
+        let spans: [(row: Int, from: CGFloat, to: CGFloat)] = notes.map { note in
+            let r = layout.rows.lastIndex(where: { $0.range.lowerBound <= note.range.lowerBound }) ?? 0
+            var upper = min(note.range.upperBound, units.count)
+            while upper > note.range.lowerBound, isSpace(units[upper - 1]) { upper -= 1 }
+            let from = offset(layout.rows[r], note.range.lowerBound)
+            return (r, from, max(from, offset(layout.rows[r], upper)))
+        }
+        let wordGeometry = zip(notes, spans).map { note, span in
+            LyricReactor.Word(start: note.start, end: note.end, held: note.held, row: span.row,
+                              left: pad + layout.rows[span.row].x + span.from, right: pad + layout.rows[span.row].x + span.to)
+        }
+        var letterGeometry: [LyricReactor.Letter] = [], haloGeometry: [LyricReactor.Halo] = []
+
+        func halo(frame: CGRect, glow: CGImage?, word: Int?, row: Int) {
+            let halo = LitHalo()
+            for layer in [halo.layer, halo.glow, halo.boost, halo.sheen] { layer.actions = Self.still }
+            halo.layer.actions = Self.settle
+            halo.band.actions = Self.still
+            halo.layer.frame = frame
+            for layer in [halo.glow, halo.boost, halo.sheen] {
+                layer.contents = glow
+                layer.contentsScale = scale
+                layer.frame = halo.layer.bounds
+                halo.layer.addSublayer(layer)
+            }
+            halo.glow.opacity = restingGlow
+            halo.boost.opacity = 0
+            halo.sheen.opacity = 0
+            // Shimmer's band: clear, lit, clear.
+            let band = look.size * 2.5
+            halo.band.startPoint = CGPoint(x: 0, y: 0.5)
+            halo.band.endPoint = CGPoint(x: 1, y: 0.5)
+            halo.band.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+            halo.band.frame = CGRect(x: -band * 4, y: 0, width: band * 2, height: frame.height)
+            halo.sheen.mask = halo.band
+            let ax = word.map { wordGeometry[$0].left + (wordGeometry[$0].right - wordGeometry[$0].left) * (look.centered ? 0.5 : 0) } ?? frame.midX
+            // Swells from its word's anchor, like the word's letters.
+            halo.layer.anchorPoint = CGPoint(x: (ax - frame.minX) / frame.width, y: 0.5)
+            halo.layer.frame = frame
+            if let word {
+                let note = notes[word], width = spans[word].to - spans[word].from
+                gradient(halo.mask, width: width, height: frame.height)
+                halo.mask.position.x = maskX(0, x: 0, width: width)
+                let sweep = timed(CABasicAnimation(keyPath: "position.x"), at: note.start, duration: note.end - note.start)
+                sweep.fromValue = maskX(0, x: 0, width: width)
+                sweep.toValue = maskX(width, x: 0, width: width)
+                halo.mask.add(sweep, forKey: "sweep")
+                halo.layer.mask = halo.mask
+                if look.glow > 0 {
+                    let duration = max(note.end - note.start, 0.01), total = duration + ease(0.4)
+                    let peak = note.held && look.sustain ? min(1, look.glow * 1.4) : min(0.6, look.glow * 0.8)
+                    let current = timed(CAKeyframeAnimation(keyPath: "opacity"), at: note.start, duration: total)
+                    current.values = [0, peak, peak, 0]
+                    current.keyTimes = [0, NSNumber(value: min(ease(0.12), duration / 3) / total), NSNumber(value: duration / total), 1]
+                    halo.boost.add(current, forKey: "current")
+                }
+            }
+            stage.addSublayer(halo.layer)
+            halos.append(halo)
+            haloGeometry.append(LyricReactor.Halo(row: row, left: frame.minX, anchor: ax, word: word))
+        }
+
+        var rowImages: [(dim: CGImage?, fill: CGImage?)] = []
+        for (r, _) in layout.rows.enumerated() {
+            let fill = image(layout, rows: r..<r + 1, margin: pad, color: bright, scale: scale)
+            rowImages.append((image(layout, rows: r..<r + 1, margin: pad, color: dim, scale: scale), fill))
+            guard glows else { continue }
+            if notes.isEmpty {
+                halo(frame: CGRect(x: 0, y: top(r), width: imageWidth, height: layout.rowHeight + pad * 2),
+                     glow: fill.flatMap { blurred($0, radius: look.size * 0.32 * scale) }, word: nil, row: r)
+            }
+        }
+        if glows {
+            for (w, span) in spans.enumerated() {
+                let row = layout.rows[span.row]
+                let fill = image(layout, rows: span.row..<span.row + 1, margin: pad, color: bright, scale: scale, clip: span.from...span.to)
+                halo(frame: CGRect(x: row.x + span.from, y: top(span.row), width: span.to - span.from + pad * 2, height: layout.rowHeight + pad * 2),
+                     glow: fill.flatMap { blurred($0, radius: look.size * 0.32 * scale) }, word: w, row: span.row)
+            }
+        }
+
+        for (r, row) in layout.rows.enumerated() {
+            // Letters (composed characters), each with the spaces after it.
+            var starts: [Int] = []
+            var i = row.range.lowerBound
+            while i < row.range.upperBound {
+                let range = text.rangeOfComposedCharacterSequence(at: i)
+                if !isSpace(units[i]) || starts.isEmpty { starts.append(range.location) }
+                i = max(i + 1, range.location + range.length)
+            }
+            for (k, start) in starts.enumerated() {
+                let end = k + 1 < starts.count ? starts[k + 1] : row.range.upperBound
+                let u0 = k == 0 ? 0 : x(row, start), u1 = k == starts.count - 1 ? imageWidth : x(row, end)
+                guard u1 > u0 else { continue }
+                var ink = end
+                while ink > start, isSpace(units[ink - 1]) { ink -= 1 }
+                let word = notes.firstIndex { $0.range.contains(start) }
+                let center = (x(row, start) + x(row, ink)) / 2
+                letterGeometry.append(LyricReactor.Letter(center: CGPoint(x: center, y: top(r) + pad + layout.rowHeight / 2), row: r, word: word))
+                let letter = LitLetter()
+                for layer in [letter.layer, letter.dim, letter.bright, letter.fill] { layer.actions = Self.still }
+                letter.react.actions = Self.settle
+                letter.layer.frame = CGRect(x: u0, y: top(r), width: u1 - u0, height: layout.rowHeight + pad * 2)
+                let slice = CGRect(x: u0 / imageWidth, y: 0, width: (u1 - u0) / imageWidth, height: 1)
+                for (layer, contents) in [(letter.dim, rowImages[r].dim), (letter.fill, rowImages[r].fill)] {
+                    layer.contents = contents
+                    layer.contentsRect = slice
+                    layer.contentsScale = scale
+                    layer.frame = letter.layer.bounds
+                }
+                // Poses turn and scale about the letter's own ink, not its slice (a row's last slice runs to the edge).
+                letter.react.anchorPoint = CGPoint(x: (center - u0) / (u1 - u0), y: 0.5)
+                for layer in [letter.react, letter.bright] { layer.frame = letter.layer.bounds }
+                letter.dim.opacity = Self.dimmed
+                letter.bright.addSublayer(letter.fill)
+                for layer in [letter.dim, letter.bright] { letter.react.addSublayer(layer) }
+                letter.layer.addSublayer(letter.react)
+                if let word {
+                    // The word's sweep, seen through this letter: the same gradient and timing, shifted to the letter.
+                    let note = notes[word], w = wordGeometry[word], width = w.right - w.left
+                    let shift = (w.left - pad) - u0
+                    gradient(letter.mask, width: width, height: letter.layer.bounds.height)
+                    letter.mask.position.x = maskX(0, x: 0, width: width) + shift
+                    let sweep = timed(CABasicAnimation(keyPath: "position.x"), at: note.start, duration: note.end - note.start)
+                    sweep.fromValue = maskX(0, x: 0, width: width) + shift
+                    sweep.toValue = maskX(width, x: 0, width: width) + shift
+                    letter.mask.add(sweep, forKey: "sweep")
+                    letter.bright.mask = letter.mask
+                }
+                stage.addSublayer(letter.layer)
+                letters.append(letter)
+            }
+        }
+        geometry = (letterGeometry, wordGeometry, haloGeometry)
+    }
+
+    private func startReacting(_ playback: PlaybackSnapshot) {
+        guard let reactive = look?.reactive, window != nil, !letters.isEmpty else { return }
+        // Live audio only for real playback that's playing; the preview's audio is simulated.
+        let bundle = reactive.simulated || !playback.isPlaying ? nil : playback.appBundleID
+        if let bundle {
+            LyricAudio.shared.want(self, bundleID: bundle, app: playback.appName)
+            listening = true
+        } else if listening {
+            LyricAudio.shared.release(self)
+            listening = false
+        }
+        if let link {
+            link.isPaused = false
+        } else {
+            let link = displayLink(target: self, selector: #selector(step))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+    }
+
+    private func stopReacting(animated: Bool) {
+        link?.invalidate()
+        link = nil
+        if listening {
+            LyricAudio.shared.release(self)
+            listening = false
+        }
+        guard !letters.isEmpty else { return }
+        // Letters ease back to rest as the line fades.
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(ease(0.4))
+        for letter in letters {
+            letter.react.transform = CATransform3DIdentity
+            letter.layer.zPosition = 0
+        }
+        for halo in halos {
+            halo.layer.transform = CATransform3DIdentity
+            halo.glow.opacity = restingGlow
+            halo.sheen.opacity = 0
+        }
+        CATransaction.commit()
+    }
+
+    /// One frame: the audio heard now (live or simulated), smoothed into effect levels, posed onto every letter.
+    /// Lyric timing never comes from audio: the song position places the swell, the waves and the sweep.
+    @objc private func step(_ link: CADisplayLink) {
+        guard look?.reactive != nil, let playback else { return stopReacting(animated: false) }
+        let levels = react(song: (playback.position() ?? 0) + LyricLine.lead, host: link.targetTimestamp)
+        // Paused and at rest: nothing moves until playback resumes (activate unpauses).
+        if !playback.isPlaying && levels.settled { link.isPaused = true }
+    }
+
+    /// Poses every letter for song time `song`, with the audio heard at host time `host`.
+    @discardableResult
+    func react(song: TimeInterval, host: CFTimeInterval, mixer: ReactiveMixer? = nil) -> ReactiveLevels {
+        guard let look, let reactive = look.reactive else { return ReactiveLevels() }
+        let features = reactive.simulated ? SimulatedAudio.features(song: song, host: host) : LyricAudio.shared.features(at: host)
+        let mixer = mixer ?? (reactive.simulated ? ReactiveMixer.simulated : ReactiveMixer.live)
+        let levels = mixer.update(LyricReactor.target(features, reactive, at: host), at: host)
+        let vocal = features == nil ? nil : levels.vocal
+        apply(LyricReactor.poses(geometry.letters, words: geometry.words, look: look, levels: levels, song: song, vocal: vocal),
+              LyricReactor.halos(geometry.halos, words: geometry.words, look: look, levels: levels, song: song, vocal: vocal, lineWidth: bounds.width))
+        return levels
+    }
+
+    private func apply(_ poses: [LyricReactor.Pose], _ glows: [LyricReactor.HaloPose]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (letter, pose) in zip(letters, poses) {
+            letter.react.transform = pose.transform
+            letter.layer.zPosition = pose.raised ? 1 : 0
+        }
+        for (halo, pose) in zip(halos, glows) {
+            halo.layer.transform = pose.transform
+            halo.glow.opacity = pose.glow
+            halo.sheen.opacity = pose.sheen
+            halo.band.position.x = pose.sheenAt - halo.layer.frame.minX
+        }
+        CATransaction.commit()
+    }
+
     // MARK: Playback
 
     private func activate(_ playback: PlaybackSnapshot) {
         guard let look else { return }
-        // By word, each word carries its own dimmed copy, so the line's base steps aside instantly; by row, the bright
+        // By word (or letter), each carries its own dimmed copy, so the line's base steps aside; by row, the bright
         // rows fade in over it.
-        let animated = look.animation != .still && !byWord
-        setLit(1, base: byWord ? 0 : Self.dimmed, scale: look.scale ? 1.04 : 1, animated: animated)
+        let ownCopies = byWord || reactive
+        let animated = look.animation != .still && !sweeping
+        setLit(1, base: ownCopies ? 0 : Self.dimmed, scale: look.scale ? 1.04 : 1, animated: animated)
         sync(playback)
+        if reactive { startReacting(playback) }
     }
 
     private func deactivate() {
         guard let look else { return }
         // The highlight fades back into the dimmed line, and the line settles to its normal size.
         setLit(0, base: Self.dimmed, scale: 1, animated: look.animation != .still)
+        stopReacting(animated: look.animation != .still)
         synced = nil
     }
 
