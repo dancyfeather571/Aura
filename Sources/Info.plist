@@ -26,5 +26,7 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Auralis reads the current track and sends play, pause, next and previous commands to Spotify and Music.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>With reactive lyrics on, Auralis listens to the music app's sound to animate lyrics. It's analyzed in memory and never recorded, saved or sent anywhere.</string>
 </dict>
 </plist>

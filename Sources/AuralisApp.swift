@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return } // Unit-test host.
         if CommandLine.arguments.contains("--diagnose") { return Diagnostics.runAndExit() }
+        if let i = CommandLine.arguments.firstIndex(of: "--listen") { return Diagnostics.listenAndExit(CommandLine.arguments.dropFirst(i + 1)) }
         coordinator = AppCoordinator()
         coordinator?.start()
     }
@@ -234,6 +235,40 @@ enum Diagnostics {
                 exit(0)
             }
         }
+    }
+
+    /// `Auralis --listen [bundle ID] [seconds]`: the reactive lyrics' audio measurements for one app, as numbers only
+    /// (nothing recorded), with the measured latency and the CPU it took.
+    static func listenAndExit(_ args: ArraySlice<String>) {
+        let bundleID = args.first ?? "com.apple.Music", seconds = args.dropFirst().first.flatMap(Double.init) ?? 20
+        let capture = LyricAudioCapture(bundleID: bundleID)
+        do { try capture.start() } catch {
+            print("Couldn't listen: \(LyricAudio.explain(error, app: bundleID))")
+            exit(1)
+        }
+        print(String(format: "Listening to %@ for %.0f s. Output latency (device-reported): %.1f ms", bundleID, seconds, capture.outputLatency * 1000))
+        print("time\tlevel\tlow\tmid\thigh\tflux\tvocal\tonsets/s")
+        let start = CACurrentMediaTime(), startCPU = cpuSeconds()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            let now = CACurrentMediaTime()
+            guard let f = capture.features(at: now) else { return print(String(format: "%.2f\t(no features)", now - start)) }
+            print(String(format: "%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.1f", now - start, f.level, f.low, f.mid, f.high, f.flux, f.vocal, f.onsetRate))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            timer.invalidate()
+            let m = capture.measurements
+            capture.stop()
+            let cpu = cpuSeconds() - startCPU
+            print(String(format: "Analysis lag (capture to features ready): %.1f ms. Digital silence at the end: %.1f s", m.analysisLag * 1000, m.digitalSilence))
+            print(String(format: "CPU while listening: %.2f s over %.0f s (%.1f%% of one core)", cpu, seconds, cpu / seconds * 100))
+            exit(0)
+        }
+    }
+
+    static func cpuSeconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
     }
 
     static func report(_ session: MusicSessionManager) -> String {
