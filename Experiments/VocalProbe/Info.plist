@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.alemartinez.Auralis.VocalProbe</string>
+  <key>CFBundleName</key><string>VocalProbe</string>
+  <key>CFBundleExecutable</key><string>VocalProbe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>VocalProbe analyzes the music app's audio in memory to test whether held vocal notes can be detected. Audio is never recorded, saved or sent anywhere.</string>
+</dict>
+</plist>
