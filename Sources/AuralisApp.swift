@@ -241,6 +241,7 @@ enum Diagnostics {
             }
         }
         lines.append("Selected: \(session.current.map { "\($0.provider.rawValue) — \($0.title ?? "∅")" } ?? "none")")
+        lines.append("Lyric timing: \(LyricTimingDiagnostics.shared.summary)")
         lines.append("Artwork loaded: \(session.artwork.map { "\(Int($0.size.width))×\(Int($0.size.height))" } ?? "no")")
         return lines.joined(separator: "\n")
     }

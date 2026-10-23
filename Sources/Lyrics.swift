@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 import SwiftUI
 
 // MARK: - Model
@@ -29,12 +30,15 @@ struct LyricLine: Equatable {
 
     /// Lines switch slightly early so they read in time with the voice.
     static let lead: TimeInterval = 0.15
+    static let margin: TimeInterval = 0.005
 
-    /// When each upcoming line starts, as dates: views update exactly then instead of polling.
+    /// When each upcoming line starts, as dates: views update exactly then instead of polling. Each wake-up comes
+    /// `margin` after the start: exactly on it, rounding put the position a hair before the line half the time, so the
+    /// line stayed unshown until something else redrew the view (seconds late, or skipped when the next one lit).
     static func schedule(_ lines: [LyricLine], snapshot: PlaybackSnapshot, now: Date) -> [Date] {
         guard snapshot.isPlaying, let position = snapshot.position(at: now) else { return [now] }
         return [now] + lines.compactMap { line in
-            let wait = (line.time - lead - position) / snapshot.rate
+            let wait = (line.time - lead - position) / snapshot.rate + margin
             return wait > 0 ? now.addingTimeInterval(wait) : nil
         }
     }
@@ -76,6 +80,60 @@ enum LyricsState: Equatable {
     var timing: String? {
         guard case .synced(let lines, _) = self else { return nil }
         return lines.contains(where: \.hasWordTiming) ? "word timing" : "line timing"
+    }
+}
+
+/// Lyric timing health, as numbers only (never titles, lyrics or audio): how far each new playback position landed
+/// from where Auralis had extrapolated it, and how late each lyric line lit. Logged under the "LyricTiming" category
+/// (`log stream --predicate 'category == "LyricTiming"'`) and summed up in Settings › Diagnostics.
+@Observable
+final class LyricTimingDiagnostics {
+    static let shared = LyricTimingDiagnostics()
+    @ObservationIgnored private let log = Logger(subsystem: "com.alemartinez.Auralis", category: "LyricTiming")
+
+    private(set) var updates = 0
+    /// Updates that moved the position by more than `tolerance`: seeks, stalls, or a stale clock.
+    private(set) var corrections = 0
+    private(set) var worstCorrection = 0.0
+    private(set) var lines = 0
+    /// Lines that lit more than `tolerance` after they started.
+    private(set) var lateLines = 0
+    private(set) var worstLateness = 0.0
+    /// Lines passed over without lighting, outside a seek.
+    private(set) var skippedLines = 0
+
+    static let tolerance = 0.25
+    @ObservationIgnored private var lastCorrection = Date.distantPast
+
+    /// A new position from `source` for the same, playing song: `error` = reported minus extrapolated, in seconds.
+    func position(error: Double, source: ProviderKind, now: Date = Date()) {
+        updates += 1
+        guard abs(error) > Self.tolerance else { return }
+        corrections += 1
+        worstCorrection = max(worstCorrection, abs(error))
+        lastCorrection = now
+        log.info("position correction \(error, format: .fixed(precision: 3), privacy: .public) s from \(source.rawValue, privacy: .public)")
+    }
+
+    /// The shown line moved forward by `step` lines, `lateness` seconds after the newest one started.
+    func line(step: Int, lateness: Double, now: Date = Date()) {
+        lines += 1
+        // Right after a correction (a seek), moving several lines at once is expected.
+        let seek = now.timeIntervalSince(lastCorrection) < 1
+        if lateness > Self.tolerance && !seek {
+            lateLines += 1
+            worstLateness = max(worstLateness, lateness)
+        }
+        if step > 1 && !seek { skippedLines += step - 1 }
+        log.debug("line \(lateness, format: .fixed(precision: 3), privacy: .public) s, step \(step, privacy: .public)")
+        if lateness > Self.tolerance || step > 1 {
+            log.info("line late \(lateness, format: .fixed(precision: 3), privacy: .public) s, step \(step, privacy: .public)\(seek ? " after seek" : "", privacy: .public)")
+        }
+    }
+
+    var summary: String {
+        "\(updates) position updates, \(corrections) corrected by more than \(Int(Self.tolerance * 1000)) ms (worst \(String(format: "%.2f", worstCorrection)) s). "
+            + "\(lines) line changes, \(lateLines) late (worst \(String(format: "%.2f", worstLateness)) s), \(skippedLines) skipped."
     }
 }
 
@@ -248,6 +306,9 @@ final class LyricsService {
     private var key: String?
     private var task: Task<Void, Never>?
     private var cache: [String: LyricsState] = [:]
+    /// Re-reads the player every few seconds while timed lyrics are shown, so a seek the player didn't announce
+    /// (and the system session didn't catch) is picked up quickly.
+    private var follow: Timer?
 
     init(store: SettingsStore, session: MusicSessionManager) {
         self.store = store
@@ -260,6 +321,12 @@ final class LyricsService {
         }
         trackSession()
         refresh()
+        follow = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.store.settings.lyricsWanted, case .synced = self.session.lyrics.state,
+                  self.session.current?.isPlaying == true else { return }
+            self.session.refreshCurrent()
+        }
+        follow?.tolerance = 0.5
     }
 
     /// Same song across a source switch or metadata refresh: same key, no new lookup.
@@ -374,8 +441,7 @@ struct CurrentLyricLine: View {
 
     var body: some View {
         if case .synced(let lines, _) = session.lyrics.state, let current = session.current {
-            TimelineView(.explicit(LyricLine.schedule(lines, snapshot: current, now: Date()))) { context in
-                let i = LyricLine.index(in: lines, snapshot: current, at: context.date)
+            FollowingLyrics(lines: lines, playback: current) { i in
                 LineText(text: i.map { lines[$0].text } ?? "", font: font)
             }
         }
@@ -509,7 +575,7 @@ private struct LyricsBody: View {
     }
 }
 
-/// Timed lyrics following playback: wakes only when a line starts (`LyricLine.schedule`); within a line, Core Animation
+/// Timed lyrics following playback: wakes only when a line starts (`LyricCursor`); within a line, Core Animation
 /// plays the highlight. Also the settings preview, with made-up playback.
 struct SyncedLyrics: View {
     let lines: [LyricLine]
@@ -520,10 +586,48 @@ struct SyncedLyrics: View {
 
     var body: some View {
         let look = LyricLook(settings, artwork: artwork, reduceMotion: reduceMotion)
-        TimelineView(.explicit(LyricLine.schedule(lines, snapshot: playback, now: Date()))) { context in
-            SyncedLines(lines: lines, current: LyricLine.index(in: lines, snapshot: playback, at: context.date), playback: playback,
-                        look: look, animation: reduceMotion ? nil : settings.animation(0.4))
+        FollowingLyrics(lines: lines, playback: playback) { current in
+            SyncedLines(lines: lines, current: current, playback: playback, look: look, animation: reduceMotion ? nil : settings.animation(0.4))
         }
+    }
+}
+
+/// Which line is being sung: worked out from playback now, then again exactly when the next line starts. Every
+/// playback change (a seek, pause, speed change or fresh position) recomputes it and re-arms the one timer, so nothing
+/// rides on a schedule made before the change.
+@Observable
+final class LyricCursor {
+    private(set) var index: Int?
+    @ObservationIgnored private var timer: Timer?
+
+    func follow(_ lines: [LyricLine], _ playback: PlaybackSnapshot?, now: Date = Date()) {
+        timer?.invalidate()
+        guard let playback else { index = nil; return }
+        let i = LyricLine.index(in: lines, snapshot: playback, at: now)
+        if i != index { index = i }
+        guard let next = LyricLine.schedule(lines, snapshot: playback, now: now).dropFirst().first else { return }
+        // Common modes: keeps firing while a window is being dragged or resized.
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in self?.follow(lines, playback) }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    deinit { timer?.invalidate() }
+}
+
+/// Hands its content the line being sung, following `playback`.
+struct FollowingLyrics<Content: View>: View {
+    let lines: [LyricLine]
+    let playback: PlaybackSnapshot
+    @ViewBuilder let content: (Int?) -> Content
+    @State private var cursor = LyricCursor()
+
+    var body: some View {
+        content(cursor.index)
+            .onAppear { cursor.follow(lines, playback) }
+            .onChange(of: playback) { cursor.follow(lines, playback) }
+            .onChange(of: lines) { cursor.follow(lines, playback) }
+            .onDisappear { cursor.follow(lines, nil) }
     }
 }
 
@@ -555,7 +659,12 @@ private struct SyncedLines: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
                                              .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
                                      startPoint: .top, endPoint: .bottom))
-                .onChange(of: current) { _, line in withAnimation(animation) { scroller.scrollTo(line ?? 0, anchor: .center) } }
+                .onChange(of: current) { old, line in
+                    if let line, let old, line > old, let position = playback.position() {
+                        LyricTimingDiagnostics.shared.line(step: line - old, lateness: position + LyricLine.lead - lines[line].time)
+                    }
+                    withAnimation(animation) { scroller.scrollTo(line ?? 0, anchor: .center) }
+                }
                 .onChange(of: lines) { scroller.scrollTo(current ?? 0, anchor: .center) }
                 .onAppear { scroller.scrollTo(current ?? 0, anchor: .center) }
             }

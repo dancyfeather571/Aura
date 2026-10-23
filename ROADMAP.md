@@ -87,6 +87,14 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   need a licensed provider (Musixmatch or LyricFind agreements and keys). Exact `/api/get` needs album and duration
   to match, so `/api/search` (within 3 s) is the fallback. Lyrics views wake only when a line starts
   (`LyricLine.schedule`); polling at 4 Hz cost about 10% CPU.
+- **Lyric sync.** Lines lit seconds late, or two at once, from three causes, each measured on real Music playback
+  with the numbers-only `LyricTiming` log: (1) waking exactly on a line's start rounded back before it ~49% of the
+  time (fixed with a 5 ms margin); (2) SwiftUI's `TimelineView(.explicit)` kept firing a schedule made before a seek,
+  so `LyricCursor` now computes the line from playback and re-arms one timer on every change; (3) Music and Spotify
+  don't announce seeks, so a seek showed only at the 10 s fallback poll. Now a disagreeing system Now Playing session
+  for the same app triggers an immediate re-read, and while timed lyrics are shown the player is re-read every 2 s
+  (~0.3% of a core in Music). AppleScript positions are stamped mid-call, not after the reply and artwork fetch.
+  After: lines light 11-29 ms after they start, a seek shows in ~0.7 s.
 - **Animated lyrics.** Word or syllable timing comes only from enhanced LRC (`<mm:ss.xx>` stamps), mostly local `.lrc`
   files; LRCLIB is line-timed. Line-timed lyrics light a whole line, or sweep at an estimated ~13 characters/s when
   the user opts in, and the window labels "word timing" or "line timing" so nothing is passed off as following the

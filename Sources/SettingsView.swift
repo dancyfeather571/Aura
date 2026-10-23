@@ -1518,6 +1518,13 @@ private struct DiagnosticsPane: View {
             } footer: {
                 Note("Chrome, Safari and other apps publish Media Session metadata (YouTube, YouTube Music, …) to macOS Now Playing. Auralis reads it through a helper hosted by /usr/bin/perl because macOS restricts the private MediaRemote framework. This is unsupported by Apple and may stop working after a macOS update; Spotify and Music keep working through AppleScript.")
             }
+            Section {
+                LabeledContent("Lyric timing", value: LyricTimingDiagnostics.shared.summary)
+            } header: {
+                Text("Lyrics")
+            } footer: {
+                Note("Numbers only, since Auralis started: how far each playback update moved the position, and how late lyric lines lit. No song titles, lyrics or audio are recorded.")
+            }
             Section("Testing") {
                 Toggle("Demo mode (generated track, for testing the UI)", isOn: $store.settings.demoMode)
                 HStack {

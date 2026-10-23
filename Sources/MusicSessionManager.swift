@@ -49,7 +49,12 @@ final class MusicSessionManager {
             self.providers[kind] = provider
             provider.onUpdate = { [weak self] snapshot in
                 guard let self else { return }
+                if let old = self.snapshots[kind], let new = snapshot, old.trackID == new.trackID, old.isPlaying, new.isPlaying,
+                   let expected = old.position(at: new.elapsedAt), let reported = new.elapsed {
+                    LyricTimingDiagnostics.shared.position(error: reported - expected, source: kind)
+                }
                 self.snapshots[kind] = snapshot
+                if kind == .system, let snapshot { self.checkDedicatedSession(against: snapshot) }
                 self.reselect()
             }
             provider.onStatus = { [weak self] status in self?.statuses[kind] = status }
@@ -101,6 +106,21 @@ final class MusicSessionManager {
     }
 
     var currentPosition: TimeInterval? { current?.position() }
+
+    /// Re-reads the current Music or Spotify session now, e.g. so timed lyrics catch a seek.
+    func refreshCurrent() {
+        guard let current, current.provider != .demo else { return }
+        providers[current.provider]?.refresh()
+    }
+
+    /// Music and Spotify announce track changes and pauses but not seeks; the system Now Playing session for the same
+    /// app does, at once. When it disagrees with what that app's own session last said, ask the app again.
+    private func checkDedicatedSession(against system: PlaybackSnapshot) {
+        guard let bundle = system.appBundleID, let elapsed = system.elapsed,
+              let dedicated = snapshots.values.first(where: { $0.provider != .system && $0.provider != .demo && $0.appBundleID == bundle }),
+              dedicated.title == system.title, let expected = dedicated.position(at: system.elapsedAt) else { return }
+        if dedicated.isPlaying != system.isPlaying || abs(expected - elapsed) > 0.5 { providers[dedicated.provider]?.refresh() }
+    }
 
     private func reselect() {
         var selected = SourceSelection.select(Array(snapshots.values), current: current?.provider, manual: manualSource)

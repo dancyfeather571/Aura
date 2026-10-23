@@ -76,7 +76,7 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertEqual(fast.position(at: now + 2) ?? 0, 12, accuracy: 0.001)
         let lines = [LyricLine(time: 5, text: "a"), LyricLine(time: 10, text: "b")]
         let waits = LyricLine.schedule(lines, snapshot: fast, now: now).map { $0.timeIntervalSince(now) }
-        XCTAssertEqual(waits[1], (2 - LyricLine.lead) / 2, accuracy: 0.001)
+        XCTAssertEqual(waits[1], (2 - LyricLine.lead) / 2, accuracy: 0.01)
         XCTAssertEqual(PlaybackSnapshot(provider: .system, appName: "x", title: nil, artist: nil, album: nil, isPlaying: false,
                                         duration: nil, elapsed: nil, rate: 0).rate, 1, "paused sources report 0")
     }

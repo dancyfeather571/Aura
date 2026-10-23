@@ -246,7 +246,10 @@ final class ScriptableAppProvider: MusicProvider {
             break
         }
         guard isRunning else { return }
+        // The position is as of mid-call, not when the reply (or a new track's artwork) arrives.
+        let sent = Date()
         let result = run(app.stateScript)
+        let readAt = sent.addingTimeInterval(Date().timeIntervalSince(sent) / 2)
         guard let list = result.descriptor else {
             if result.errorNumber == -1743 {
                 report(.permissionDenied, "Automation access to \(app.name) is denied. Enable it in System Settings › Privacy & Security › Automation › Auralis.")
@@ -256,13 +259,13 @@ final class ScriptableAppProvider: MusicProvider {
             DispatchQueue.main.async { self.onUpdate?(nil) }
             return
         }
-        let snapshot = makeSnapshot(from: list)
+        let snapshot = makeSnapshot(from: list, readAt: readAt)
         report(.running, snapshot.map { "\($0.isPlaying ? "Playing" : "Paused"): \($0.title ?? "untitled")" } ?? "\(app.name) is stopped.",
                lastUpdate: Date())
         DispatchQueue.main.async { self.onUpdate?(snapshot) }
     }
 
-    private func makeSnapshot(from list: NSAppleEventDescriptor) -> PlaybackSnapshot? {
+    private func makeSnapshot(from list: NSAppleEventDescriptor, readAt: Date) -> PlaybackSnapshot? {
         func item(_ i: Int) -> NSAppleEventDescriptor? { i <= list.numberOfItems ? list.atIndex(i) : nil }
         guard list.numberOfItems >= 7, let state = item(1)?.stringValue else { return nil }
         let trackID = item(2)?.stringValue
@@ -287,7 +290,7 @@ final class ScriptableAppProvider: MusicProvider {
         var snapshot = PlaybackSnapshot(provider: app.kind, appBundleID: app.bundleID, appName: app.name, trackID: trackID,
                                         title: item(3)?.stringValue, artist: item(4)?.stringValue, album: item(5)?.stringValue,
                                         artworkKey: key, artworkURL: artworkURL, isPlaying: state == "playing",
-                                        duration: duration, elapsed: item(7)?.doubleValue)
+                                        duration: duration, elapsed: item(7)?.doubleValue, elapsedAt: readAt)
         Self.readSecondary(list, app: app, into: &snapshot)
         return snapshot
     }

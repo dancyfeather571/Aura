@@ -35,10 +35,53 @@ final class LyricsTests: XCTestCase {
         let dates = LyricLine.schedule(lines, snapshot: playing, now: now)
         let waits = dates.map { $0.timeIntervalSince(now) }
         XCTAssertEqual(waits.count, 3, "now, then b and c")
-        for (wait, expected) in zip(waits, [0, 2 - LyricLine.lead, 12 - LyricLine.lead]) { XCTAssertEqual(wait, expected, accuracy: 0.001) }
+        for (wait, expected) in zip(waits, [0, 2 - LyricLine.lead, 12 - LyricLine.lead]) { XCTAssertEqual(wait, expected, accuracy: 0.01) }
         var paused = playing
         paused.isPlaying = false
         XCTAssertEqual(LyricLine.schedule(lines, snapshot: paused, now: now), [now], "nothing to wake for while paused")
+    }
+
+    /// Each wake-up must land on the line it was scheduled for. Waking exactly at a line's start and rounding back
+    /// a hair before it left the line unshown until something else redrew the view (seconds late, or skipped).
+    func testEveryScheduledWakeupShowsItsLine() {
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<200 {
+            let times = (0..<20).map { Double($0) * 3.7 + Double.random(in: 0..<1, using: &generator) }.map { ($0 * 100).rounded() / 100 }
+            let lines = times.map { LyricLine(time: $0, text: "x") }
+            let now = Date(timeIntervalSinceReferenceDate: Double.random(in: 700_000_000..<800_000_000, using: &generator))
+            let snapshot = PlaybackSnapshot(provider: .appleMusic, appName: "Music", title: "T", artist: nil, album: nil, isPlaying: true,
+                                            duration: 300, elapsed: Double.random(in: 0..<2, using: &generator),
+                                            elapsedAt: now.addingTimeInterval(-Double.random(in: 0..<10, using: &generator)),
+                                            rate: [1, 1, 1.25, 0.75].randomElement()!)
+            let dates = LyricLine.schedule(lines, snapshot: snapshot, now: now).dropFirst()
+            let first = lines.count - dates.count
+            for (offset, date) in dates.enumerated() {
+                XCTAssertEqual(LyricLine.index(in: lines, snapshot: snapshot, at: date), first + offset)
+            }
+        }
+    }
+
+    /// The cursor lights each line when it starts, and a seek or pause takes effect at once rather than on the old
+    /// schedule.
+    func testCursorFollowsLinesAndPlaybackChanges() {
+        let lines = [LyricLine(time: 0, text: "a"), LyricLine(time: 0.4, text: "b"), LyricLine(time: 0.8, text: "c"), LyricLine(time: 30, text: "d")]
+        let cursor = LyricCursor()
+        func playing(at position: Double, _ isPlaying: Bool = true) -> PlaybackSnapshot {
+            PlaybackSnapshot(provider: .appleMusic, appName: "Music", title: "T", artist: nil, album: nil, isPlaying: isPlaying,
+                             duration: 100, elapsed: position, elapsedAt: Date())
+        }
+        cursor.follow(lines, playing(at: 0.1))
+        XCTAssertEqual(cursor.index, 0)
+        RunLoop.main.run(until: Date() + 0.4)
+        XCTAssertEqual(cursor.index, 1, "lit when it started, by the timer")
+        RunLoop.main.run(until: Date() + 0.4)
+        XCTAssertEqual(cursor.index, 2)
+        cursor.follow(lines, playing(at: 31))
+        XCTAssertEqual(cursor.index, 3, "a seek forward shows at once")
+        cursor.follow(lines, playing(at: 0.05, false))
+        XCTAssertEqual(cursor.index, 0, "a seek back while paused too")
+        RunLoop.main.run(until: Date() + 0.6)
+        XCTAssertEqual(cursor.index, 0, "and stays put while paused")
     }
 
     func testLRCLIBPrefersTimedLyricsWithAMatchingLength() {
@@ -136,5 +179,43 @@ final class NotificationTriggerTests: XCTestCase {
         }
         XCTAssertEqual(BannerLayout.frame(.topRight, visible: visible).insetBy(dx: BannerLayout.margin, dy: BannerLayout.margin).maxX, 1458)
         XCTAssertEqual(BannerLayout.frame(.topCenter, visible: visible).midX, 735)
+    }
+}
+
+/// Music and Spotify don't announce seeks; the system Now Playing session for the same app does.
+final class SeekDetectionTests: XCTestCase {
+    private final class Provider: MusicProvider {
+        let kind: ProviderKind
+        var onUpdate: ((PlaybackSnapshot?) -> Void)?
+        var onStatus: ((ProviderStatus) -> Void)?
+        var refreshes = 0
+        init(_ kind: ProviderKind) { self.kind = kind }
+        func start() {}
+        func stop() {}
+        func refresh() { refreshes += 1 }
+        func send(_ command: PlaybackCommand) {}
+    }
+
+    private func song(_ provider: ProviderKind, elapsed: Double, at date: Date, playing: Bool = true) -> PlaybackSnapshot {
+        PlaybackSnapshot(provider: provider, appBundleID: "com.apple.Music", appName: "Music", title: "Song", artist: "A", album: nil,
+                         isPlaying: playing, duration: 300, elapsed: elapsed, elapsedAt: date)
+    }
+
+    func testASeekSeenBySystemNowPlayingRereadsTheApp() {
+        let music = Provider(.appleMusic), system = Provider(.system)
+        let session = MusicSessionManager(providers: [music, system])
+        let t0 = Date()
+        music.onUpdate?(song(.appleMusic, elapsed: 10, at: t0))
+        system.onUpdate?(song(.system, elapsed: 15.2, at: t0 + 5))
+        XCTAssertEqual(music.refreshes, 0, "agrees within 0.5 s: nothing to do")
+        system.onUpdate?(song(.system, elapsed: 60, at: t0 + 6))
+        XCTAssertEqual(music.refreshes, 1, "a seek: ask Music now instead of waiting for the next poll")
+        system.onUpdate?(song(.system, elapsed: 16, at: t0 + 6, playing: false))
+        XCTAssertEqual(music.refreshes, 2, "paused per the system session")
+        var other = song(.system, elapsed: 0, at: t0 + 7)
+        other.title = "Another song"
+        system.onUpdate?(other)
+        XCTAssertEqual(music.refreshes, 2, "a different song isn't a seek")
+        XCTAssertEqual(session.current?.provider, .appleMusic)
     }
 }
