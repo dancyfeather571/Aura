@@ -6,24 +6,176 @@ struct SettingsView: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
     let shortcuts: GlobalShortcutManager
+    /// The last pane shown, so Settings reopens where it was left.
+    @AppStorage(SettingsPane.storageKey) private var pane = SettingsPane.general
 
     var body: some View {
-        TabView {
-            GeneralTab(store: store, shortcuts: shortcuts).tabItem { Label("General", systemImage: "gearshape") }
-            ArtworkTab(store: store, session: session).tabItem { Label("Mini Player", systemImage: "play.square") }
-            DockTab(store: store, session: session).tabItem { Label("Dock Companion", systemImage: "dock.rectangle") }
-            DockIconTab(store: store, session: session).tabItem { Label("Dock Icon", systemImage: "app.badge") }
-            MenuBarTab(store: store, session: session).tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
-            NotchTab(store: store, session: session).tabItem { Label("Notch", systemImage: "rectangle.topthird.inset.filled") }
-            LyricsTab(store: store, session: session).tabItem { Label("Lyrics & Alerts", systemImage: "quote.bubble") }
-            AppearanceTab(store: store, session: session).tabItem { Label("Appearance", systemImage: "paintpalette") }
-            DiagnosticsTab(session: session, store: store).tabItem { Label("Diagnostics", systemImage: "stethoscope") }
+        NavigationSplitView {
+            List(selection: Binding<SettingsPane?>(get: { pane }, set: { if let new = $0 { pane = new } })) {
+                Section {
+                    ForEach(SettingsPane.features) { PaneRow(pane: $0) }
+                }
+                Section {
+                    PaneRow(pane: .diagnostics)
+                }
+            }
+            .frame(minWidth: 230)
+            .navigationSplitViewColumnWidth(min: 230, ideal: 230, max: 300)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detail
+                .id(pane)
+                .navigationTitle(pane.title)
         }
-        .frame(width: 740, height: 600)
+        .frame(minWidth: 700, idealWidth: 820, minHeight: 460, idealHeight: 640)
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch pane {
+        case .general: GeneralPane(store: store, shortcuts: shortcuts)
+        case .desktop: DesktopPane(store: store, session: session)
+        case .miniPlayer: MiniPlayerPane(store: store, session: session)
+        case .notch: NotchPane(store: store, session: session)
+        case .menuBar: MenuBarPane(store: store, session: session)
+        case .lyrics: LyricsPane(store: store, session: session)
+        case .appearance: AppearancePane(store: store, session: session)
+        case .diagnostics: DiagnosticsPane(session: session, store: store)
+        }
+    }
+}
+
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, desktop, miniPlayer, notch, menuBar, lyrics, appearance, diagnostics
+
+    static let storageKey = "settingsPane"
+    var id: Self { self }
+    static var features: [SettingsPane] { allCases.filter { $0 != .diagnostics } }
+
+    var title: String {
+        switch self {
+        case .general: return "General"
+        case .desktop: return "Desktop & Dock"
+        case .miniPlayer: return "Mini Player"
+        case .notch: return "Dynamic Notch"
+        case .menuBar: return "Menu Bar"
+        case .lyrics: return "Lyrics & Notifications"
+        case .appearance: return "Appearance"
+        case .diagnostics: return "Diagnostics"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .desktop: return "dock.rectangle"
+        case .miniPlayer: return "play.square.fill"
+        case .notch: return "capsule.fill"
+        case .menuBar: return "menubar.rectangle"
+        case .lyrics: return "quote.bubble.fill"
+        case .appearance: return "paintpalette.fill"
+        case .diagnostics: return "stethoscope"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .general: return .gray
+        case .desktop: return .blue
+        case .miniPlayer: return .pink
+        case .notch: return .indigo
+        case .menuBar: return .teal
+        case .lyrics: return .orange
+        case .appearance: return .purple
+        case .diagnostics: return .green
+        }
     }
 }
 
 // MARK: - Shared controls
+
+/// The colored rounded-square icon used in the sidebar and pane headers, as in System Settings.
+private struct PaneIcon: View {
+    let pane: SettingsPane
+    var side: CGFloat = 20
+
+    var body: some View {
+        Image(systemName: pane.symbol)
+            .font(.system(size: side * 0.52, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: side, height: side)
+            .background(pane.color.gradient, in: RoundedRectangle(cornerRadius: side * 0.24, style: .continuous))
+    }
+}
+
+private struct PaneRow: View {
+    let pane: SettingsPane
+
+    var body: some View {
+        Label { Text(pane.title) } icon: { PaneIcon(pane: pane) }
+            .tag(pane)
+    }
+}
+
+/// The first section of every pane: what it is and, where there is one, its main switch.
+private struct PaneHeader: View {
+    let pane: SettingsPane
+    let summary: String
+    var toggle: (label: String, isOn: Binding<Bool>)? = nil
+
+    var body: some View {
+        Section {
+            HStack(spacing: 12) {
+                PaneIcon(pane: pane, side: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pane.title).font(.headline)
+                    Text(summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                if let toggle {
+                    Toggle(toggle.label, isOn: toggle.isOn).labelsHidden().toggleStyle(.switch).help(toggle.label)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// Explanatory text under a control or at the foot of a section.
+private struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A segmented switch between the parts of a pane.
+private struct PartPicker<Part: Hashable>: View {
+    @Binding var selection: Part
+    let parts: [(Part, String)]
+
+    var body: some View {
+        Picker("Section", selection: $selection) {
+            ForEach(parts, id: \.0) { Text($0.1).tag($0.0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A grouped form with the spacing every pane shares.
+private struct PaneForm<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Form { content }
+            .formStyle(.grouped)
+            .contentMargins(.top, 0, for: .scrollContent)
+    }
+}
 
 private struct SliderRow: View {
     let title: String
@@ -42,6 +194,49 @@ private struct SliderRow: View {
     }
 }
 
+private struct ColorChoice: View {
+    let title: String
+    @Binding var choice: VisualizerColor
+    @Binding var hex: String
+
+    var body: some View {
+        Picker(title, selection: $choice) {
+            Text("Match album artwork").tag(VisualizerColor.artwork)
+            Text("System accent color").tag(VisualizerColor.systemAccent)
+            Text("Custom").tag(VisualizerColor.custom)
+        }
+        if choice == .custom {
+            ColorPicker("Custom color", selection: Binding(
+                get: { Color(nsColor: NSColor(hex: hex) ?? .systemPink) },
+                set: { hex = NSColor($0).hexString }), supportsOpacity: false)
+        }
+    }
+}
+
+private struct DisplayChoice: View {
+    @Binding var displays: NotchDisplays
+    @Binding var displayID: UInt32
+    var markNotch = false
+
+    var body: some View {
+        let screens = NSScreen.screens
+        Picker("Displays", selection: $displays) {
+            Text("Main display").tag(NotchDisplays.main)
+            Text("Chosen display").tag(NotchDisplays.selected)
+            Text("All displays").tag(NotchDisplays.all)
+        }
+        if displays == .selected {
+            Picker("Display", selection: $displayID) {
+                if !screens.map(ScreenGeometry.id(of:)).contains(displayID) { Text("Choose…").tag(displayID) }
+                ForEach(screens, id: \.self) { screen in
+                    Text(screen.localizedName + (markNotch && NotchGeometry(screen).hasNotch ? " (notch)" : ""))
+                        .tag(ScreenGeometry.id(of: screen))
+                }
+            }
+        }
+    }
+}
+
 private struct WindowBehaviorSection: View {
     @Binding var window: WidgetWindowSettings
 
@@ -52,17 +247,77 @@ private struct WindowBehaviorSection: View {
                 Text("Normal").tag(WindowLayer.normal)
                 Text("Always on top").tag(WindowLayer.floating)
             }
+            SliderRow(title: "Opacity", value: $window.opacity, range: 0.2...1, step: 0.05, format: { "\(Int($0 * 100))%" })
             Toggle("Show on all Spaces", isOn: $window.allSpaces)
             Toggle("Show over full-screen apps", isOn: $window.overFullscreen)
                 .help("Joins other apps' full-screen Spaces. macOS may still hide it in some exclusive full-screen modes.")
-            SliderRow(title: "Opacity", value: $window.opacity, range: 0.2...1, step: 0.05, format: { "\(Int($0 * 100))%" })
             Toggle("Lock position", isOn: $window.locked)
             Toggle("Click-through", isOn: $window.clickThrough)
             if window.clickThrough {
-                Text("Clicks pass through the widget. Turn this off here or with “Disable Click-Through” in the menu bar.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Note("Clicks pass through the widget. Turn this off here or with “Disable Click-Through” in the menu bar.")
             }
         }
+    }
+}
+
+/// Per-widget visualizer options with a live preview. Colors and speed live in Appearance.
+private struct VisualizerSection: View {
+    @Binding var visualizer: VisualizerSettings
+    let store: SettingsStore
+    let session: MusicSessionManager
+    let inlineSupported: Bool
+    var title = "Visualizer"
+    /// `nil` = the shared visualizer colors.
+    var colors: [Color]? = nil
+    /// The menu bar and notch have only one place for it.
+    var placements = true
+
+    var body: some View {
+        Section(title) {
+            Toggle("Show visualizer", isOn: $visualizer.enabled)
+            if visualizer.enabled {
+                Picker("Style", selection: $visualizer.style) {
+                    ForEach(VisualizerStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                VisualizerView(style: visualizer.style, colors: colors ?? store.settings.visualizerColors(artwork: session.artworkColor),
+                               activity: PlaybackActivity(session.current), speed: store.settings.visualizerSpeed)
+                    .frame(height: 28 * visualizer.size)
+                    .frame(maxWidth: 220 * visualizer.size)
+                    .frame(maxWidth: .infinity)
+                if placements {
+                    Picker("Placement", selection: $visualizer.placement) {
+                        if inlineSupported { Text("Beside the title").tag(VisualizerPlacement.inline) }
+                        Text("Along the bottom").tag(VisualizerPlacement.bottom)
+                        Text("Behind everything").tag(VisualizerPlacement.background)
+                    }
+                }
+                if placements && !inlineSupported && visualizer.placement == .inline {
+                    Note("This layout has no title line, so the visualizer runs along the bottom.")
+                }
+                if !placements || visualizer.placement != .background {
+                    SliderRow(title: "Size", value: $visualizer.size, range: VisualizerSettings.sizeRange, step: 0.1,
+                              format: { String(format: "%.1f×", $0) })
+                }
+            }
+        }
+    }
+}
+
+/// A real view scaled down to fit a preview box.
+private struct ScaledPreview<Content: View>: View {
+    let size: CGSize
+    let fit: CGSize
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let scale = min(1, fit.width / size.width, fit.height / size.height)
+        content
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(scale)
+            .frame(width: size.width * scale, height: size.height * scale)
+            .allowsHitTesting(false)
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -70,47 +325,52 @@ private extension ProviderKind {
     static var selectable: [ProviderKind] { [.spotify, .appleMusic, .system] }
 }
 
-// MARK: - Tabs
+// MARK: - General
 
-private struct GeneralTab: View {
+private struct GeneralPane: View {
     @Bindable var store: SettingsStore
     let shortcuts: GlobalShortcutManager
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
     var body: some View {
-        Form {
+        PaneForm {
+            PaneHeader(pane: .general, summary: "Startup, where Auralis gets its music, and the global shortcut.")
             Section("Startup") {
                 Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
                 if SMAppService.mainApp.status == .requiresApproval {
-                    Text("Approve Auralis in System Settings › General › Login Items.").font(.caption).foregroundStyle(.secondary)
+                    Note("Approve Auralis in System Settings › General › Login Items.")
                 }
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Toggle("Show menu bar icon", isOn: $store.settings.showMenuBarIcon)
                 if !store.settings.showMenuBarIcon {
-                    Text("To get back here, open Auralis again from Finder or Spotlight, or use the global shortcut.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Note("To get back here, open Auralis again from Finder or Spotlight, or use the global shortcut.")
                 }
             }
-            Section("Music source") {
+            Section {
                 Toggle("Detect the active source automatically", isOn: $store.settings.automaticSource)
-                Picker(store.settings.automaticSource ? "Preferred source (manual mode)" : "Source", selection: $store.settings.defaultSource) {
-                    ForEach(ProviderKind.selectable) { Text($0.displayName).tag($0) }
+                if !store.settings.automaticSource {
+                    Picker("Source", selection: $store.settings.defaultSource) {
+                        ForEach(ProviderKind.selectable) { Text($0.displayName).tag($0) }
+                    }
                 }
-                .disabled(store.settings.automaticSource)
-                Text("Automatic: keeps the current source while it plays, otherwise switches to whatever is playing (Spotify › Music › browsers).")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Browser & system Now Playing (YouTube, YouTube Music…)", isOn: $store.settings.systemNowPlayingEnabled)
-                Toggle("Demo mode (generated track, for testing the UI)", isOn: $store.settings.demoMode)
+                Toggle("Browser & system Now Playing", isOn: $store.settings.systemNowPlayingEnabled)
+                    .help("YouTube, YouTube Music and other apps that publish to macOS Now Playing.")
+            } header: {
+                Text("Music source")
+            } footer: {
+                Note(store.settings.automaticSource
+                     ? "Keeps the current source while it plays, otherwise switches to whatever is playing (Spotify › Music › browsers)."
+                     : "Auralis follows only the chosen source.")
             }
-            Section("Global shortcut: show/hide widgets") {
-                Toggle("Enabled", isOn: $store.settings.shortcutEnabled)
-                LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $store.settings.shortcut) }
-                    .disabled(!store.settings.shortcutEnabled)
+            Section("Global shortcut") {
+                Toggle("Show or hide widgets with a shortcut", isOn: $store.settings.shortcutEnabled)
+                if store.settings.shortcutEnabled {
+                    LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $store.settings.shortcut) }
+                }
                 if let error = shortcuts.error { Text(error).font(.caption).foregroundStyle(.red) }
             }
         }
-        .formStyle(.grouped)
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -156,88 +416,250 @@ private struct ShortcutRecorder: View {
     }
 }
 
-private struct ArtworkTab: View {
+// MARK: - Desktop & Dock
+
+private struct DesktopPane: View {
+    enum Part { case companion, icon }
+
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    @State private var part = Part.companion
+    @State private var preciseSize = AXIsProcessTrusted()
+
+    var body: some View {
+        PaneForm {
+            PaneHeader(pane: .desktop, summary: "A player that sits beside the Dock, and the Auralis icon in the Dock itself.")
+            PartPicker(selection: $part, parts: [(.companion, "Dock Companion"), (.icon, "Dock Icon")])
+            switch part {
+            case .companion: companion
+            case .icon: icon
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            preciseSize = AXIsProcessTrusted()
+        }
+    }
+
+    @ViewBuilder
+    private var companion: some View {
+        let s = store.settings
+        Section {
+            Toggle("Show Dock companion", isOn: $store.settings.dock.enabled)
+        } footer: {
+            Note("A compact player window that follows the Dock, even onto another display.")
+        }
+        if s.dock.enabled {
+            Section {
+                Toggle("Place next to the Dock automatically", isOn: $store.settings.dockAutoPlace)
+                if s.dockAutoPlace {
+                    Picker("Alignment", selection: $store.settings.dockAlignment) {
+                        Text("After the Dock (right / below)").tag(DockAlignment.trailing)
+                        Text("Before the Dock (left / above)").tag(DockAlignment.leading)
+                        Text("Centered above / beside").tag(DockAlignment.center)
+                    }
+                    SliderRow(title: "Fine-tune X", value: $store.settings.dockOffsetX, range: -200...200)
+                    SliderRow(title: "Fine-tune Y", value: $store.settings.dockOffsetY, range: -100...100)
+                }
+            } header: {
+                Text("Position")
+            } footer: {
+                Note(s.dockAutoPlace
+                     ? "If there is no room beside the Dock, the companion sits centered just above it so Dock icons stay visible. Dragging it switches to manual positioning."
+                     : "Drag the companion wherever you like.")
+            }
+            Section {
+                LabeledContent("Accessibility access", value: preciseSize ? "Allowed: measuring the Dock" : "Not allowed: estimating the Dock")
+                if !preciseSize {
+                    Button("Allow Accessibility Access…") {
+                        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                        preciseSize = AXIsProcessTrustedWithOptions(options)
+                    }
+                }
+            } header: {
+                Text("Precise Dock size (optional)")
+            } footer: {
+                Note("Following the Dock between displays works without this. With access, Auralis reads only the size of the Dock's icon bar so the companion sits exactly beside it; it never controls the Dock or other apps. Change it in System Settings › Privacy & Security › Accessibility.")
+            }
+            Section("Size and style") {
+                SliderRow(title: "Width", value: $store.settings.dockWidth, range: Settings.dockWidthRange, step: 10)
+                SliderRow(title: "Height", value: $store.settings.dockHeight, range: Settings.dockHeightRange, step: 2)
+                SliderRow(title: "Corner radius", value: $store.settings.dock.cornerRadius, range: 0...40)
+                Picker("Background", selection: $store.settings.dockBackground) {
+                    Text("Glass").tag(BackgroundStyle.glass)
+                    Text("Blur").tag(BackgroundStyle.material)
+                    Text("Solid").tag(BackgroundStyle.solid)
+                    Text("None").tag(BackgroundStyle.clear)
+                }
+            }
+            Section("Content") {
+                Toggle("Show artwork", isOn: $store.settings.dockShowArtwork)
+                Toggle("Show artist", isOn: $store.settings.dockShowArtist)
+                Toggle("Show playback controls", isOn: $store.settings.dockShowControls)
+            }
+            VisualizerSection(visualizer: $store.settings.dockVisualizer, store: store, session: session, inlineSupported: true)
+            WindowBehaviorSection(window: $store.settings.dock)
+        }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        Section {
+            Toggle("Show Auralis in the Dock", isOn: $store.settings.dockTileEnabled)
+        } footer: {
+            Note("Auralis then also appears in ⌘-Tab. Clicking the icon opens Settings; right-click it for playback controls.")
+        }
+        if store.settings.dockTileEnabled {
+            Section {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 12) {
+                    ForEach(DockTileStyle.allCases, id: \.self) { style in
+                        StyleTile(style: style, selected: store.settings.dockTileStyle == style, artwork: previewArt) {
+                            store.settings.dockTileStyle = style
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                if store.settings.dockTileStyle.isDisc {
+                    Toggle("Spin while playing", isOn: $store.settings.dockTileSpin)
+                }
+            } header: {
+                Text("Icon artwork")
+            } footer: {
+                Note("Spinning applies to CD and vinyl; its speed follows Appearance › Animation speed. With nothing playing the Dock shows the regular Auralis icon.")
+            }
+            Section {
+            } footer: {
+                Note("The Dock only displays a picture for each app: Auralis repaints it about 15 times a second while a disc spins and stops when playback pauses. Nothing interactive can run inside the Dock, which is why the Dock companion is a separate floating window placed next to it. The icon returns to the default when Auralis quits.")
+            }
+        }
+    }
+
+    private var previewArt: CGImage? { session.artwork(side: 128, scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+
+    private struct StyleTile: View {
+        let style: DockTileStyle
+        let selected: Bool
+        let artwork: CGImage?
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                VStack(spacing: 4) {
+                    Group {
+                        if let image = DockTileRenderer.render(style, artwork: artwork, angle: 0.4, pixels: 128) {
+                            Image(decorative: image, scale: 2)
+                        } else {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    Text(style.title).font(.caption)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.accentColor.opacity(0.15) : .clear))
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .secondary.opacity(0.25)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+private extension DockTileStyle {
+    var title: String {
+        switch self {
+        case .appIcon: return "App icon"
+        case .square: return "Artwork"
+        case .cd: return "CD"
+        case .vinyl: return "Vinyl"
+        case .jewelCase: return "Jewel case"
+        case .polaroid: return "Polaroid"
+        }
+    }
+}
+
+// MARK: - Mini Player
+
+private struct MiniPlayerPane: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
     @State private var previewUI = WidgetUIState()
 
     var body: some View {
         let layout = store.settings.miniLayout
-        Form {
-            Section {
-                Toggle("Show Mini Player", isOn: $store.settings.artwork.enabled)
-                preview
-            }
-            Section("Layout") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
-                    ForEach(MiniPlayerLayout.allCases, id: \.self) { option in
-                        LayoutTile(layout: option, selected: layout == option) { store.settings.miniLayout = option }
+        PaneForm {
+            PaneHeader(pane: .miniPlayer, summary: "A floating player for your desktop, in eleven layouts.",
+                       toggle: ("Show Mini Player", $store.settings.artwork.enabled))
+            if store.settings.artwork.enabled {
+                Section { preview.padding(.vertical, 6) }
+                Section("Layout") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {
+                        ForEach(MiniPlayerLayout.allCases, id: \.self) { option in
+                            LayoutTile(layout: option, selected: layout == option) { store.settings.miniLayout = option }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
+                    SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
+                    if layout.usesCornerRadius {
+                        SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
+                    }
+                    if layout.hasBackground {
+                        Picker("Background", selection: $store.settings.miniBackground) {
+                            ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                } header: {
+                    Text("Style")
+                } footer: {
+                    if layout.spins { Note("Spins while music plays and stops when it pauses. Speed follows Appearance › Animation speed.") }
+                }
+                Section("Content") {
+                    if layout == .square {
+                        Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
+                        Picker("Title and artist", selection: $store.settings.textPlacement) {
+                            Text("Over the artwork").tag(TextPlacement.overlay)
+                            Text("Below the artwork").tag(TextPlacement.below)
+                            Text("Hidden").tag(TextPlacement.hidden)
+                        }
+                    } else if layout.hasOptionalText {
+                        Toggle("Show title and artist", isOn: Binding(
+                            get: { store.settings.textPlacement != .hidden },
+                            // Square's own choice (over or below) is kept unless the text is turned back on from hidden.
+                            set: { store.settings.textPlacement = $0 ? (store.settings.textPlacement == .hidden ? .below : store.settings.textPlacement) : .hidden }))
+                    }
+                    if layout.hasProgress {
+                        Toggle("Show progress", isOn: $store.settings.miniShowProgress)
+                    }
+                    Picker("Playback controls", selection: $store.settings.controlsMode) {
+                        Text("Show on hover").tag(ControlsMode.hover)
+                        Text("Always").tag(ControlsMode.always)
+                        Text("Never").tag(ControlsMode.never)
                     }
                 }
-                .padding(.vertical, 4)
-            }
-            Section("Style") {
-                SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
-                if layout.usesCornerRadius {
-                    SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
-                }
-                if layout.hasBackground {
-                    Picker("Background", selection: $store.settings.miniBackground) {
-                        ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+                VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
+                                  inlineSupported: layout.supportsInlineVisualizer)
+                WindowBehaviorSection(window: $store.settings.artwork)
+                Section {
+                    Button("Reset Position and Size") {
+                        store.settings.artwork.placement = nil
+                        store.settings.artworkSize = Settings().artworkSize
                     }
-                }
-                if layout.spins {
-                    Text("Spins while music plays and stops when it pauses. Speed follows Appearance › Animation speed.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Content") {
-                if layout == .square {
-                    Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
-                    Picker("Title and artist", selection: $store.settings.textPlacement) {
-                        Text("Over the artwork").tag(TextPlacement.overlay)
-                        Text("Below the artwork").tag(TextPlacement.below)
-                        Text("Hidden").tag(TextPlacement.hidden)
-                    }
-                } else if layout.hasOptionalText {
-                    Toggle("Show title and artist", isOn: Binding(
-                        get: { store.settings.textPlacement != .hidden },
-                        // Square's own choice (over or below) is kept unless the text is turned back on from hidden.
-                        set: { store.settings.textPlacement = $0 ? (store.settings.textPlacement == .hidden ? .below : store.settings.textPlacement) : .hidden }))
-                }
-                if layout.hasProgress {
-                    Toggle("Show progress", isOn: $store.settings.miniShowProgress)
-                }
-                Picker("Playback controls", selection: $store.settings.controlsMode) {
-                    Text("Show on hover").tag(ControlsMode.hover)
-                    Text("Always").tag(ControlsMode.always)
-                    Text("Never").tag(ControlsMode.never)
-                }
-            }
-            VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
-                              inlineSupported: layout.supportsInlineVisualizer)
-            WindowBehaviorSection(window: $store.settings.artwork)
-            Section {
-                Button("Reset Position and Size") {
-                    store.settings.artwork.placement = nil
-                    store.settings.artworkSize = Settings().artworkSize
+                } footer: {
+                    Note("Button styles, secondary buttons and colors are in Appearance; the lyric line is in Lyrics & Notifications.")
                 }
             }
         }
-        .formStyle(.grouped)
     }
 
     /// The real Mini Player view, scaled down to fit.
     private var preview: some View {
         let size = MiniPlayerMetrics(store.settings).size
         let margin: CGFloat = 16
-        let scale = min(1, 300 / (size.width + margin * 2), 210 / (size.height + margin * 2))
-        return MiniPlayerView(session: session, store: store, ui: previewUI, actions: WidgetActions(), margin: margin)
-            .frame(width: size.width + margin * 2, height: size.height + margin * 2)
-            .scaleEffect(scale)
-            .frame(width: (size.width + margin * 2) * scale, height: (size.height + margin * 2) * scale)
-            .allowsHitTesting(false)
-            .frame(maxWidth: .infinity)
+        return ScaledPreview(size: CGSize(width: size.width + margin * 2, height: size.height + margin * 2), fit: CGSize(width: 320, height: 220)) {
+            MiniPlayerView(session: session, store: store, ui: previewUI, actions: WidgetActions(), margin: margin)
+        }
     }
 
     private struct LayoutTile: View {
@@ -309,108 +731,6 @@ private extension MiniPlayerBackground {
     }
 }
 
-private struct DockTab: View {
-    @Bindable var store: SettingsStore
-    let session: MusicSessionManager
-    @State private var preciseSize = AXIsProcessTrusted()
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Show Dock companion", isOn: $store.settings.dock.enabled)
-                Toggle("Place next to the Dock automatically", isOn: $store.settings.dockAutoPlace)
-                Picker("Alignment", selection: $store.settings.dockAlignment) {
-                    Text("After the Dock (right / below)").tag(DockAlignment.trailing)
-                    Text("Before the Dock (left / above)").tag(DockAlignment.leading)
-                    Text("Centered above / beside").tag(DockAlignment.center)
-                }
-                .disabled(!store.settings.dockAutoPlace)
-                SliderRow(title: "Fine-tune X", value: $store.settings.dockOffsetX, range: -200...200)
-                    .disabled(!store.settings.dockAutoPlace)
-                SliderRow(title: "Fine-tune Y", value: $store.settings.dockOffsetY, range: -100...100)
-                    .disabled(!store.settings.dockAutoPlace)
-                Text("Follows the Dock when it moves to another display. If there is no room beside the Dock, the companion sits centered just above it so Dock icons stay visible. Dragging it switches to manual positioning.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Precise Dock size (optional)") {
-                LabeledContent("Accessibility access", value: preciseSize ? "Allowed: measuring the Dock" : "Not allowed: estimating the Dock")
-                if !preciseSize {
-                    Button("Allow Accessibility Access…") {
-                        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-                        preciseSize = AXIsProcessTrustedWithOptions(options)
-                    }
-                }
-                Text("Following the Dock between displays works without this. With access, Auralis reads only the size of the Dock's icon bar so the companion sits exactly beside it; it never controls the Dock or other apps. Change it in System Settings › Privacy & Security › Accessibility.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Size and style") {
-                SliderRow(title: "Width", value: $store.settings.dockWidth, range: Settings.dockWidthRange, step: 10)
-                SliderRow(title: "Height", value: $store.settings.dockHeight, range: Settings.dockHeightRange, step: 2)
-                SliderRow(title: "Corner radius", value: $store.settings.dock.cornerRadius, range: 0...40)
-                Picker("Background", selection: $store.settings.dockBackground) {
-                    Text("Glass").tag(BackgroundStyle.glass)
-                    Text("Blur").tag(BackgroundStyle.material)
-                    Text("Solid").tag(BackgroundStyle.solid)
-                    Text("None").tag(BackgroundStyle.clear)
-                }
-                Toggle("Show artwork", isOn: $store.settings.dockShowArtwork)
-                Toggle("Show artist", isOn: $store.settings.dockShowArtist)
-                Toggle("Show playback controls", isOn: $store.settings.dockShowControls)
-            }
-            VisualizerSection(visualizer: $store.settings.dockVisualizer, store: store, session: session, inlineSupported: true)
-            WindowBehaviorSection(window: $store.settings.dock)
-        }
-        .formStyle(.grouped)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            preciseSize = AXIsProcessTrusted()
-        }
-    }
-}
-
-/// Per-widget visualizer options with a live preview. Colors and speed live in Appearance.
-private struct VisualizerSection: View {
-    @Binding var visualizer: VisualizerSettings
-    let store: SettingsStore
-    let session: MusicSessionManager
-    let inlineSupported: Bool
-    var title = "Visualizer"
-    /// `nil` = the shared visualizer colors.
-    var colors: [Color]? = nil
-    /// The menu bar has only one place for it.
-    var placements = true
-
-    var body: some View {
-        Section(title) {
-            Toggle("Show visualizer", isOn: $visualizer.enabled)
-            if visualizer.enabled {
-                Picker("Style", selection: $visualizer.style) {
-                    ForEach(VisualizerStyle.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                VisualizerView(style: visualizer.style, colors: colors ?? store.settings.visualizerColors(artwork: session.artworkColor),
-                               activity: PlaybackActivity(session.current), speed: store.settings.visualizerSpeed)
-                    .frame(height: 28 * visualizer.size)
-                    .frame(maxWidth: 220 * visualizer.size)
-                    .frame(maxWidth: .infinity)
-                if placements {
-                    Picker("Placement", selection: $visualizer.placement) {
-                        if inlineSupported { Text("Beside the title").tag(VisualizerPlacement.inline) }
-                        Text("Along the bottom").tag(VisualizerPlacement.bottom)
-                        Text("Behind everything").tag(VisualizerPlacement.background)
-                    }
-                }
-                if placements && !inlineSupported && visualizer.placement == .inline {
-                    Text("This layout has no title line, so the visualizer runs along the bottom.").font(.caption).foregroundStyle(.secondary)
-                }
-                if !placements || visualizer.placement != .background {
-                    SliderRow(title: "Size", value: $visualizer.size, range: VisualizerSettings.sizeRange, step: 0.1,
-                              format: { String(format: "%.1f×", $0) })
-                }
-            }
-        }
-    }
-}
-
 private extension VisualizerStyle {
     var title: String {
         switch self {
@@ -422,141 +742,371 @@ private extension VisualizerStyle {
     }
 }
 
-private struct DockIconTab: View {
+// MARK: - Dynamic Notch
+
+private struct NotchPane: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
 
     var body: some View {
-        Form {
+        let s = store.settings
+        let notched = NSScreen.screens.contains { NotchGeometry($0).hasNotch }
+        PaneForm {
+            PaneHeader(pane: .notch,
+                       summary: notched
+                           ? "Grows out of the camera housing: song info either side of it, and the full player when you open it."
+                           : "None of your displays has a notch, so Auralis draws one at the top center of the screen.",
+                       toggle: ("Show the Dynamic Notch", $store.settings.notchEnabled))
+            if s.notchEnabled {
+                Section("Where") {
+                    DisplayChoice(displays: $store.settings.notchDisplays, displayID: $store.settings.notchDisplayID, markNotch: true)
+                    Toggle("Show over full-screen apps", isOn: $store.settings.notchOverFullScreen)
+                }
+                Section {
+                    Picker("Visible", selection: $store.settings.notchVisibility) {
+                        Text("Always").tag(NotchVisibility.always)
+                        Text("While playing").tag(NotchVisibility.whilePlaying)
+                        Text("On hover").tag(NotchVisibility.onHover)
+                    }
+                    Picker("Open the player", selection: $store.settings.notchTrigger) {
+                        Text("On hover").tag(NotchTrigger.hover)
+                        Text("On click").tag(NotchTrigger.click)
+                    }
+                    .pickerStyle(.segmented)
+                    if s.notchTrigger == .hover {
+                        SliderRow(title: "Hover delay", value: $store.settings.notchHoverDelay, range: 0...2, step: 0.1,
+                                  format: { String(format: "%.1f s", $0) })
+                        Toggle("Haptic feedback when it opens", isOn: $store.settings.notchHaptics)
+                    }
+                } header: {
+                    Text("Behavior")
+                } footer: {
+                    if s.notchTrigger == .hover && s.notchHaptics {
+                        Note("Haptics need a Force Touch trackpad (built-in or Magic Trackpad), with a finger on it. Mice can't give haptic feedback.")
+                    }
+                }
+                Section("Content") {
+                    Picker("Song info", selection: $store.settings.notchInfo) {
+                        Text("Title and artist").tag(NotchInfo.titleAndArtist)
+                        Text("Title only").tag(NotchInfo.title)
+                        Text("Artist only").tag(NotchInfo.artist)
+                        Text("Hidden").tag(NotchInfo.hidden)
+                    }
+                    Toggle("Show album artwork", isOn: $store.settings.notchShowArtwork)
+                    Toggle("Album artwork glow when open", isOn: $store.settings.notchArtworkGlow)
+                }
+                Section {
+                    SliderRow(title: "Width beside the notch", value: $store.settings.notchWingWidth, range: Settings.notchWingRange, step: 5)
+                    SliderRow(title: "Extra height", value: $store.settings.notchExtraHeight, range: Settings.notchExtraHeightRange)
+                    SliderRow(title: "Open width", value: $store.settings.notchExpandedWidth, range: Settings.notchExpandedWidthRange, step: 10)
+                    SliderRow(title: "Horizontal offset", value: $store.settings.notchOffsetX, range: Settings.notchOffsetRange, step: 10)
+                } header: {
+                    Text("Size and position")
+                } footer: {
+                    Note("The offset applies to displays without a notch; a physical notch fixes the position. Keep the width modest: wide song info covers menu titles and status icons beside the notch.")
+                }
+                VisualizerSection(visualizer: $store.settings.notchVisualizer, store: store, session: session, inlineSupported: true,
+                                  colors: s.notchColors(artwork: session.artworkColor), placements: false)
+                if s.notchVisualizer.enabled {
+                    Section("Visualizer colors") {
+                        ColorChoice(title: "Colors", choice: $store.settings.notchColor, hex: $store.settings.notchHex)
+                    }
+                }
+                Section {
+                } footer: {
+                    Note("Secondary buttons in the notch are set in Appearance; the lyric line and notch notifications in Lyrics & Notifications.")
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Menu Bar
+
+private struct MenuBarPane: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        let colors = s.menuBarColors(artwork: session.artworkColor)
+        let anyOn = s.menuControlsEnabled || s.menuPlayerEnabled
+        PaneForm {
+            PaneHeader(pane: .menuBar, summary: "Playback controls and the current song, right in the menu bar.")
+            if anyOn {
+                Section { preview(s) }
+            }
+            Section("Controls") {
+                Toggle("Show playback controls in the menu bar", isOn: $store.settings.menuControlsEnabled)
+                if s.menuControlsEnabled {
+                    Picker("Button style", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+                    SliderRow(title: "Icon size", value: $store.settings.menuControlsSize, range: Settings.menuControlsSizeRange)
+                    SliderRow(title: "Spacing", value: $store.settings.menuControlsSpacing, range: Settings.menuControlsSpacingRange)
+                }
+            }
+            if s.menuControlsEnabled {
+                VisualizerSection(visualizer: $store.settings.menuControlsVisualizer, store: store, session: session,
+                                  inlineSupported: true, title: "Controls visualizer", colors: colors, placements: false)
+            }
             Section {
-                Toggle("Show Auralis in the Dock", isOn: $store.settings.dockTileEnabled)
-                Text("Auralis then also appears in ⌘-Tab. Clicking the icon opens Settings; right-click it for playback controls.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Icon artwork") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 12) {
-                    ForEach(DockTileStyle.allCases, id: \.self) { style in
-                        StyleTile(style: style, selected: store.settings.dockTileStyle == style, artwork: previewArt) {
-                            store.settings.dockTileStyle = style
-                        }
+                Toggle("Show the current song in the menu bar", isOn: $store.settings.menuPlayerEnabled)
+                if s.menuPlayerEnabled {
+                    Picker("Layout", selection: $store.settings.menuPlayerLayout) {
+                        Text("Compact (one line)").tag(MenuPlayerLayout.compact)
+                        Text("Expanded (two lines)").tag(MenuPlayerLayout.expanded)
                     }
+                    .pickerStyle(.segmented)
+                    Toggle("Show album artwork", isOn: $store.settings.menuPlayerShowArtwork)
+                    Toggle("Show artist", isOn: $store.settings.menuPlayerShowArtist)
+                    SliderRow(title: "Maximum text width", value: $store.settings.menuPlayerMaxWidth, range: Settings.menuPlayerWidthRange, step: 10)
+                    Picker("Truncate long titles", selection: $store.settings.menuPlayerTruncation) {
+                        Text("At the end").tag(TextTruncation.end)
+                        Text("In the middle").tag(TextTruncation.middle)
+                        Text("At the start").tag(TextTruncation.start)
+                    }
+                    Toggle("Clicking the song shows or hides the Mini Player", isOn: $store.settings.menuPlayerOpensMiniPlayer)
                 }
-                .padding(.vertical, 4)
-                Toggle("Spin while playing", isOn: $store.settings.dockTileSpin)
-                    .disabled(!store.settings.dockTileStyle.isDisc)
-                Text("Spinning applies to CD and vinyl. Speed follows Appearance › Animation speed. With nothing playing the Dock shows the regular Auralis icon.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Player")
+            } footer: {
+                if s.menuPlayerEnabled && !s.menuPlayerOpensMiniPlayer { Note("Clicking the song opens the Auralis menu instead.") }
             }
-            .disabled(!store.settings.dockTileEnabled)
-            Section("What the Dock allows") {
-                Text("The Dock only displays a picture for each app: Auralis repaints it about 15 times a second while a disc spins and stops when playback pauses. Nothing interactive can run inside the Dock, which is why the Dock companion is a separate floating window placed next to it. The icon returns to the default when Auralis quits.")
-                    .font(.caption).foregroundStyle(.secondary)
+            if s.menuPlayerEnabled {
+                VisualizerSection(visualizer: $store.settings.menuPlayerVisualizer, store: store, session: session,
+                                  inlineSupported: true, title: "Player visualizer", colors: colors, placements: false)
+            }
+            if anyOn {
+                Section {
+                    ColorChoice(title: "Colors", choice: $store.settings.menuBarColor, hex: $store.settings.menuBarHex)
+                    if s.menuPlayerEnabled {
+                        Toggle("Tint the artist name", isOn: $store.settings.menuPlayerTintArtist)
+                    }
+                } header: {
+                    Text("Colors")
+                } footer: {
+                    Note("Used by the menu bar visualizers and, if on, the artist name. Song titles stay in the menu bar's own text color so they're readable on any wallpaper.")
+                }
+                Section {
+                    if s.menuControlsEnabled && s.menuPlayerEnabled {
+                        Toggle("Combine controls and song into one item", isOn: $store.settings.menuBarCombined)
+                    }
+                    Toggle("Hide when nothing is playing", isOn: $store.settings.menuBarHideWhenIdle)
+                } header: {
+                    Text("Behavior")
+                } footer: {
+                    Note("Hold ⌘ and drag to reorder menu bar items. Right-click either item for the Auralis menu; the Auralis icon (General › Show menu bar icon) still opens it and Settings. When the menu bar runs out of room, macOS hides items, so keep the width modest on notched displays.")
+                }
             }
         }
-        .formStyle(.grouped)
     }
 
-    private var previewArt: CGImage? { session.artwork(side: 128, scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+    /// The real menu bar items on a strip of menu bar.
+    private func preview(_ s: Settings) -> some View {
+        let show = MenuBarController.visibility(s, idle: false)
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if show.player { MenuBarPlayerView(store: store, session: session) }
+            if show.controls { MenuBarControlsView(store: store, session: session) }
+            Image(systemName: "wifi").font(.system(size: 13))
+            Text(Date.now, format: .dateTime.hour().minute()).font(.system(size: 13))
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(.bar, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator))
+        .allowsHitTesting(false)
+        .padding(.vertical, 4)
+    }
+}
 
-    private struct StyleTile: View {
-        let style: DockTileStyle
-        let selected: Bool
-        let artwork: CGImage?
-        let action: () -> Void
+// MARK: - Lyrics & Notifications
 
-        var body: some View {
-            Button(action: action) {
-                VStack(spacing: 4) {
-                    Group {
-                        if let image = DockTileRenderer.render(style, artwork: artwork, angle: 0.4, pixels: 128) {
-                            Image(decorative: image, scale: 2)
-                        } else {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
-                        }
-                    }
-                    .frame(width: 64, height: 64)
-                    Text(style.title).font(.caption)
-                }
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
-                .contentShape(Rectangle())
+private struct LyricsPane: View {
+    enum Part { case lyrics, notifications }
+
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    @State private var part = Part.lyrics
+
+    var body: some View {
+        PaneForm {
+            PaneHeader(pane: .lyrics, summary: "Lyrics while you listen, and a quick note when the song changes.")
+            PartPicker(selection: $part, parts: [(.lyrics, "Lyrics"), (.notifications, "Song Notifications")])
+            switch part {
+            case .lyrics: lyrics
+            case .notifications: notifications
             }
-            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private var lyrics: some View {
+        let s = store.settings
+        Section("Show lyrics") {
+            Toggle("In a floating lyrics window", isOn: $store.settings.lyricsWindow.enabled)
+            if s.lyricsWindow.enabled {
+                SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
+            }
+            Toggle("Current line under the Mini Player", isOn: $store.settings.lyricsInMiniPlayer)
+            Toggle("Current line in the open Dynamic Notch", isOn: $store.settings.lyricsInNotch)
+            LabeledContent("This song", value: Self.describe(session.lyrics.state))
+        }
+        Section {
+            Toggle("Look up lyrics online (LRCLIB)", isOn: $store.settings.lyricsOnline)
+        } header: {
+            Text("Where lyrics come from")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Note("Without online lookup, Auralis only uses lyrics already on this Mac: a .lrc file next to a song file in Music (timed), or lyrics saved in Music's Get Info (timed if written in LRC format). Apple Music and Spotify don't share their own lyrics with other apps, so streamed songs usually need online lookup.")
+                Note("Online lookup sends the song's title, artist, album and length to lrclib.net, a free, community-run lyrics database with an open API. Its lyrics are contributed by users and aren't licensed from music publishers, so they can be missing, mistimed or wrong.")
+            }
+        }
+        if s.lyricsWindow.enabled {
+            WindowBehaviorSection(window: $store.settings.lyricsWindow)
+        }
+    }
+
+    @ViewBuilder
+    private var notifications: some View {
+        let s = store.settings
+        let banner = s.notifyStyle == .banner || !s.notchEnabled
+        Section {
+            Toggle("Show song notifications", isOn: $store.settings.notifyEnabled)
+        } footer: {
+            Note("Shown once per song: switching sources, a metadata refresh or a pause shorter than two seconds doesn't repeat it. Not shown on displays running a full-screen app.")
+        }
+        if s.notifyEnabled {
+            Section {
+                ScaledPreview(size: CGSize(width: BannerLayout.size.width + BannerLayout.margin * 2,
+                                           height: BannerLayout.size.height + BannerLayout.margin * 2),
+                              fit: CGSize(width: 380, height: 120)) {
+                    SongBannerView(session: session, store: store) {}
+                }
+                Button("Show Test Notification") { NotificationCenter.default.post(name: .auralisTestNotification, object: nil) }
+                    .disabled(session.current == nil)
+                    .frame(maxWidth: .infinity)
+            }
+            Section("When") {
+                Toggle("When the song changes", isOn: $store.settings.notifyOnTrackChange)
+                Toggle("When playback starts", isOn: $store.settings.notifyOnPlaybackStart)
+            }
+            Section {
+                Picker("Style", selection: $store.settings.notifyStyle) {
+                    Text("Floating banner").tag(NotifyStyle.banner)
+                    Text("Dynamic Notch").tag(NotifyStyle.notch)
+                }
+                .pickerStyle(.segmented)
+                SliderRow(title: "Duration", value: $store.settings.notifyDuration, range: Settings.notifyDurationRange, step: 0.5,
+                          format: { String(format: "%.1f s", $0) })
+                if banner {
+                    Picker("Position", selection: $store.settings.notifyPosition) {
+                        Text("Top left").tag(BannerPosition.topLeft)
+                        Text("Top center").tag(BannerPosition.topCenter)
+                        Text("Top right").tag(BannerPosition.topRight)
+                        Text("Bottom left").tag(BannerPosition.bottomLeft)
+                        Text("Bottom center").tag(BannerPosition.bottomCenter)
+                        Text("Bottom right").tag(BannerPosition.bottomRight)
+                    }
+                    DisplayChoice(displays: $store.settings.notifyDisplays, displayID: $store.settings.notifyDisplayID)
+                }
+                Toggle("Tint with album artwork colors", isOn: $store.settings.notifyArtworkColors)
+            } header: {
+                Text("Look")
+            } footer: {
+                if s.notifyStyle == .notch && !s.notchEnabled {
+                    Note("The Dynamic Notch is off, so notifications use the banner.")
+                }
+            }
+        }
+    }
+
+    static func describe(_ state: LyricsState) -> String {
+        switch state {
+        case .off: return "Lyrics are off"
+        case .loading: return "Looking…"
+        case .synced(_, let source): return "Timed lyrics from \(source)"
+        case .plain(_, let source): return "Lyrics from \(source) (not timed)"
+        case .instrumental(let source): return "Instrumental (\(source))"
+        case .unavailable: return "None found"
+        case .failed: return "Lookup failed"
         }
     }
 }
 
-private extension DockTileStyle {
-    var title: String {
-        switch self {
-        case .appIcon: return "App icon"
-        case .square: return "Artwork"
-        case .cd: return "CD"
-        case .vinyl: return "Vinyl"
-        case .jewelCase: return "Jewel case"
-        case .polaroid: return "Polaroid"
-        }
-    }
-}
+// MARK: - Appearance
 
-private struct AppearanceTab: View {
+private struct AppearancePane: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
 
     var body: some View {
-        Form {
-            Picker("Theme", selection: $store.settings.theme) {
-                Text("Automatic").tag(Theme.system)
-                Text("Light").tag(Theme.light)
-                Text("Dark").tag(Theme.dark)
-            }
-            Picker("Accent color", selection: $store.settings.useSystemAccent) {
-                Text("Custom").tag(false)
-                Text("System").tag(true)
-            }
-            if store.settings.useSystemAccent {
-                Text("Follows the accent color in System Settings › Appearance.").font(.caption).foregroundStyle(.secondary)
-            } else {
-                ColorPicker("Custom accent color", selection: Binding(
-                    get: { store.settings.customAccentColor },
-                    set: { store.settings.accentHex = NSColor($0).hexString }), supportsOpacity: false)
-            }
-            SliderRow(title: "Animation speed", value: $store.settings.animationSpeed, range: 0.5...2, step: 0.25,
-                      format: { String(format: "%.2g×", $0) })
-            Toggle("Artwork glow", isOn: $store.settings.artworkGlow)
-            Text("Tints the artwork shadow with the cover's average color (computed once per track).")
-                .font(.caption).foregroundStyle(.secondary)
-            Picker("Font", selection: $store.settings.fontStyle) {
-                Text("System").tag(FontStyle.standard)
-                Text("Rounded").tag(FontStyle.rounded)
-                Text("Serif").tag(FontStyle.serif)
-                Text("Monospaced").tag(FontStyle.monospaced)
-            }
-            Toggle("Bold titles", isOn: $store.settings.boldTitles)
-            Section("Visualizer") {
-                Picker("Colors", selection: $store.settings.visualizerColor) {
-                    Text("Match album artwork").tag(VisualizerColor.artwork)
-                    Text("System accent color").tag(VisualizerColor.systemAccent)
-                    Text("Custom").tag(VisualizerColor.custom)
+        PaneForm {
+            PaneHeader(pane: .appearance, summary: "Theme, color, type and motion shared by every Auralis surface.")
+            Section("Theme") {
+                Picker("Appearance", selection: $store.settings.theme) {
+                    Text("Automatic").tag(Theme.system)
+                    Text("Light").tag(Theme.light)
+                    Text("Dark").tag(Theme.dark)
                 }
-                if store.settings.visualizerColor == .custom {
-                    ColorPicker("Custom color", selection: Binding(
-                        get: { Color(nsColor: NSColor(hex: store.settings.visualizerHex) ?? .systemPink) },
-                        set: { store.settings.visualizerHex = NSColor($0).hexString }), supportsOpacity: false)
+                .pickerStyle(.segmented)
+                Picker("Accent color", selection: $store.settings.useSystemAccent) {
+                    Text("Custom").tag(false)
+                    Text("System").tag(true)
                 }
+                .pickerStyle(.segmented)
+                if store.settings.useSystemAccent {
+                    Note("Follows the accent color in System Settings › Appearance.")
+                } else {
+                    ColorPicker("Custom accent color", selection: Binding(
+                        get: { store.settings.customAccentColor },
+                        set: { store.settings.accentHex = NSColor($0).hexString }), supportsOpacity: false)
+                }
+            }
+            Section("Text") {
+                Picker("Font", selection: $store.settings.fontStyle) {
+                    Text("System").tag(FontStyle.standard)
+                    Text("Rounded").tag(FontStyle.rounded)
+                    Text("Serif").tag(FontStyle.serif)
+                    Text("Monospaced").tag(FontStyle.monospaced)
+                }
+                Toggle("Bold titles", isOn: $store.settings.boldTitles)
+            }
+            Section {
+                SliderRow(title: "Animation speed", value: $store.settings.animationSpeed, range: 0.5...2, step: 0.25,
+                          format: { String(format: "%.2g×", $0) })
+                Toggle("Artwork glow", isOn: $store.settings.artworkGlow)
+            } header: {
+                Text("Motion and effects")
+            } footer: {
+                Note("Artwork glow tints the artwork shadow with the cover's average color (computed once per track).")
+            }
+            Section {
+                ColorChoice(title: "Colors", choice: $store.settings.visualizerColor, hex: $store.settings.visualizerHex)
                 SliderRow(title: "Speed", value: $store.settings.visualizerSpeed, range: 0.25...2.5, step: 0.25,
                           format: { String(format: "%.2g×", $0) })
-                Text("Shared by the Mini Player and Dock companion. The visualizer is a decorative animation that follows play, pause and stop; it doesn't listen to the audio.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Visualizer")
+            } footer: {
+                Note("Shared by the Mini Player and Dock companion. The visualizer is a decorative animation that follows play, pause and stop; it doesn't listen to the audio.")
             }
-            Picker("Mini Player buttons", selection: $store.settings.artworkControlStyle) { ControlStyle.options }
-            Picker("Dock companion buttons", selection: $store.settings.dockControlStyle) { ControlStyle.options }
-            Picker("Menu bar buttons", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+            Section("Playback buttons") {
+                Picker("Mini Player", selection: $store.settings.artworkControlStyle) { ControlStyle.options }
+                Picker("Dock companion", selection: $store.settings.dockControlStyle) { ControlStyle.options }
+                Picker("Menu bar", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+            }
             SecondaryButtonsSection(store: store, session: session)
-            Button("Restore All Default Settings", role: .destructive) { store.reset() }
+            Section {
+                Button("Restore All Default Settings…", role: .destructive) { confirmReset = true }
+                    .confirmationDialog("Restore all default settings?", isPresented: $confirmReset) {
+                        Button("Restore Defaults", role: .destructive) { store.reset() }
+                    } message: {
+                        Text("Every Auralis setting returns to its default. This can't be undone.")
+                    }
+            }
         }
-        .formStyle(.grouped)
     }
+
+    @State private var confirmReset = false
 }
 
 private extension ControlStyle {
@@ -577,70 +1127,6 @@ private extension ControlStyle {
     }
 }
 
-private struct MenuBarTab: View {
-    @Bindable var store: SettingsStore
-    let session: MusicSessionManager
-
-    var body: some View {
-        let s = store.settings
-        let colors = s.menuBarColors(artwork: session.artworkColor)
-        Form {
-            Section("Controls") {
-                Toggle("Show playback controls in the menu bar", isOn: $store.settings.menuControlsEnabled)
-                Picker("Button style", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
-                SliderRow(title: "Icon size", value: $store.settings.menuControlsSize, range: Settings.menuControlsSizeRange)
-                SliderRow(title: "Spacing", value: $store.settings.menuControlsSpacing, range: Settings.menuControlsSpacingRange)
-            }
-            VisualizerSection(visualizer: $store.settings.menuControlsVisualizer, store: store, session: session,
-                              inlineSupported: true, title: "Controls visualizer", colors: colors, placements: false)
-            Section("Player") {
-                Toggle("Show the current song in the menu bar", isOn: $store.settings.menuPlayerEnabled)
-                Picker("Layout", selection: $store.settings.menuPlayerLayout) {
-                    Text("Compact (one line)").tag(MenuPlayerLayout.compact)
-                    Text("Expanded (two lines)").tag(MenuPlayerLayout.expanded)
-                }
-                .pickerStyle(.segmented)
-                Toggle("Show album artwork", isOn: $store.settings.menuPlayerShowArtwork)
-                Toggle("Show artist", isOn: $store.settings.menuPlayerShowArtist)
-                SliderRow(title: "Maximum text width", value: $store.settings.menuPlayerMaxWidth, range: Settings.menuPlayerWidthRange, step: 10)
-                Picker("Truncate long titles", selection: $store.settings.menuPlayerTruncation) {
-                    Text("At the end").tag(TextTruncation.end)
-                    Text("In the middle").tag(TextTruncation.middle)
-                    Text("At the start").tag(TextTruncation.start)
-                }
-                Toggle("Clicking the song shows or hides the Mini Player", isOn: $store.settings.menuPlayerOpensMiniPlayer)
-                if !s.menuPlayerOpensMiniPlayer {
-                    Text("Clicking the song opens the Auralis menu instead.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            VisualizerSection(visualizer: $store.settings.menuPlayerVisualizer, store: store, session: session,
-                              inlineSupported: true, title: "Player visualizer", colors: colors, placements: false)
-            Section("Colors") {
-                Picker("Colors", selection: $store.settings.menuBarColor) {
-                    Text("Match album artwork").tag(VisualizerColor.artwork)
-                    Text("System accent color").tag(VisualizerColor.systemAccent)
-                    Text("Custom").tag(VisualizerColor.custom)
-                }
-                if s.menuBarColor == .custom {
-                    ColorPicker("Custom color", selection: Binding(
-                        get: { Color(nsColor: NSColor(hex: store.settings.menuBarHex) ?? .systemPink) },
-                        set: { store.settings.menuBarHex = NSColor($0).hexString }), supportsOpacity: false)
-                }
-                Toggle("Tint the artist name", isOn: $store.settings.menuPlayerTintArtist)
-                Text("Used by the menu bar visualizers and, if on, the artist name. Song titles stay in the menu bar's own text color so they're readable on any wallpaper.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Both") {
-                Toggle("Combine into one item when both are on", isOn: $store.settings.menuBarCombined)
-                Toggle("Hide when nothing is playing", isOn: $store.settings.menuBarHideWhenIdle)
-                Text("Hold ⌘ and drag to reorder menu bar items. Right-click either item for the Auralis menu; the Auralis icon (General › Show menu bar icon) still opens it and Settings. When the menu bar runs out of room, macOS hides items, so keep the width modest on notched displays.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
 /// Editor for the secondary buttons: a live preview, the order row (left side, the transport buttons, right side),
 /// and the actions not placed yet.
 private struct SecondaryButtonsSection: View {
@@ -650,7 +1136,7 @@ private struct SecondaryButtonsSection: View {
     var body: some View {
         let s = store.settings
         let buttons = s.secondaryButtons.normalized
-        Section("Secondary buttons") {
+        Section {
             Toggle("Show secondary buttons", isOn: $store.settings.secondaryEnabled)
             if s.secondaryEnabled {
                 TransportControls(session: session, size: 30, accent: s.accentColor, spacing: 6, style: s.artworkControlStyle,
@@ -686,11 +1172,22 @@ private struct SecondaryButtonsSection: View {
                         }
                     }
                 }
-                Toggle("In the Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
-                Toggle("In the Dock companion", isOn: $store.settings.secondaryInDock)
-                Toggle("In the Dynamic Notch", isOn: $store.settings.secondaryInNotch)
-                Text("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. In smaller layouts the whole row shrinks to fit, so the same buttons always show.")
-                    .font(.caption).foregroundStyle(.secondary)
+                LabeledContent("Show in") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
+                        Toggle("Dock companion", isOn: $store.settings.secondaryInDock)
+                        Toggle("Dynamic Notch", isOn: $store.settings.secondaryInNotch)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+        } header: {
+            Text("Secondary buttons")
+        } footer: {
+            if s.secondaryEnabled {
+                Note("Up to five a side; either side can be empty. Style follows the Mini Player buttons. Buttons the current source can't do are dimmed: Spotify has no favorite or repeat-one, Music has no song links, and browsers offer none of these. In smaller layouts the whole row shrinks to fit, so the same buttons always show.")
+            } else {
+                Note("Shuffle, repeat, favorite, volume and song link beside the playback buttons.")
             }
         }
     }
@@ -722,182 +1219,16 @@ private struct SecondaryButtonsSection: View {
     }
 }
 
-private struct NotchTab: View {
+// MARK: - Diagnostics
+
+private struct DiagnosticsPane: View {
+    let session: MusicSessionManager
     @Bindable var store: SettingsStore
-    let session: MusicSessionManager
-
-    var body: some View {
-        let s = store.settings
-        let screens = NSScreen.screens
-        let notched = screens.contains { NotchGeometry($0).hasNotch }
-        Form {
-            Section {
-                Toggle("Show the Dynamic Notch", isOn: $store.settings.notchEnabled)
-                Text(notched
-                     ? "Grows out of the camera housing: song info either side of it, and the full player when you open it."
-                     : "None of your displays has a notch, so Auralis draws one at the top center of the screen.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Where") {
-                Picker("Displays", selection: $store.settings.notchDisplays) {
-                    Text("Main display").tag(NotchDisplays.main)
-                    Text("Chosen display").tag(NotchDisplays.selected)
-                    Text("All displays").tag(NotchDisplays.all)
-                }
-                if s.notchDisplays == .selected {
-                    Picker("Display", selection: $store.settings.notchDisplayID) {
-                        if !screens.map(ScreenGeometry.id(of:)).contains(s.notchDisplayID) {
-                            Text("Choose…").tag(s.notchDisplayID)
-                        }
-                        ForEach(screens, id: \.self) { screen in
-                            Text(screen.localizedName + (NotchGeometry(screen).hasNotch ? " (notch)" : "")).tag(ScreenGeometry.id(of: screen))
-                        }
-                    }
-                }
-                Toggle("Show over full-screen apps", isOn: $store.settings.notchOverFullScreen)
-            }
-            Section("Behavior") {
-                Picker("Visible", selection: $store.settings.notchVisibility) {
-                    Text("Always").tag(NotchVisibility.always)
-                    Text("While playing").tag(NotchVisibility.whilePlaying)
-                    Text("On hover").tag(NotchVisibility.onHover)
-                }
-                Picker("Open the player", selection: $store.settings.notchTrigger) {
-                    Text("On hover").tag(NotchTrigger.hover)
-                    Text("On click").tag(NotchTrigger.click)
-                }
-                if s.notchTrigger == .hover {
-                    SliderRow(title: "Hover delay", value: $store.settings.notchHoverDelay, range: 0...2, step: 0.1,
-                              format: { String(format: "%.1f s", $0) })
-                    Toggle("Haptic feedback when it opens", isOn: $store.settings.notchHaptics)
-                    Text("Needs a Force Touch trackpad (built-in or Magic Trackpad), with a finger on it. Mice can't give haptic feedback.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Content") {
-                Picker("Song info", selection: $store.settings.notchInfo) {
-                    Text("Title and artist").tag(NotchInfo.titleAndArtist)
-                    Text("Title only").tag(NotchInfo.title)
-                    Text("Artist only").tag(NotchInfo.artist)
-                    Text("Hidden").tag(NotchInfo.hidden)
-                }
-                Toggle("Show album artwork", isOn: $store.settings.notchShowArtwork)
-                Toggle("Album artwork glow when open", isOn: $store.settings.notchArtworkGlow)
-            }
-            Section("Size and position") {
-                SliderRow(title: "Width beside the notch", value: $store.settings.notchWingWidth, range: Settings.notchWingRange, step: 5)
-                SliderRow(title: "Extra height", value: $store.settings.notchExtraHeight, range: Settings.notchExtraHeightRange)
-                SliderRow(title: "Open width", value: $store.settings.notchExpandedWidth, range: Settings.notchExpandedWidthRange, step: 10)
-                SliderRow(title: "Horizontal offset", value: $store.settings.notchOffsetX, range: Settings.notchOffsetRange, step: 10)
-                Text("The offset applies to displays without a notch; a physical notch fixes the position. Keep the width modest: wide song info covers menu titles and status icons beside the notch.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            VisualizerSection(visualizer: $store.settings.notchVisualizer, store: store, session: session, inlineSupported: true,
-                              colors: s.notchColors(artwork: session.artworkColor), placements: false)
-            Section("Visualizer colors") {
-                Picker("Colors", selection: $store.settings.notchColor) {
-                    Text("Match album artwork").tag(VisualizerColor.artwork)
-                    Text("System accent color").tag(VisualizerColor.systemAccent)
-                    Text("Custom").tag(VisualizerColor.custom)
-                }
-                if s.notchColor == .custom {
-                    ColorPicker("Custom color", selection: Binding(
-                        get: { Color(nsColor: NSColor(hex: store.settings.notchHex) ?? .systemPink) },
-                        set: { store.settings.notchHex = NSColor($0).hexString }), supportsOpacity: false)
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct LyricsTab: View {
-    @Bindable var store: SettingsStore
-    let session: MusicSessionManager
-
-    var body: some View {
-        let s = store.settings
-        Form {
-            Section("Lyrics") {
-                Toggle("Show lyrics window", isOn: $store.settings.lyricsWindow.enabled)
-                Toggle("Current line under the Mini Player", isOn: $store.settings.lyricsInMiniPlayer)
-                Toggle("Current line in the open Dynamic Notch", isOn: $store.settings.lyricsInNotch)
-                SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
-                LabeledContent("This song", value: Self.describe(session.lyrics.state))
-            }
-            Section("Where lyrics come from") {
-                Toggle("Look up lyrics online (LRCLIB)", isOn: $store.settings.lyricsOnline)
-                Text("Without online lookup, Auralis only uses lyrics already on this Mac: a .lrc file next to a song file in Music (timed), or lyrics saved in Music's Get Info (timed if written in LRC format). Apple Music and Spotify don't share their own lyrics with other apps, so streamed songs usually need online lookup.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Online lookup sends the song's title, artist, album and length to lrclib.net, a free, community-run lyrics database with an open API. Its lyrics are contributed by users and aren't licensed from music publishers, so they can be missing, mistimed or wrong.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            WindowBehaviorSection(window: $store.settings.lyricsWindow)
-            Section("Song notifications") {
-                Toggle("Show song notifications", isOn: $store.settings.notifyEnabled)
-                Toggle("When the song changes", isOn: $store.settings.notifyOnTrackChange)
-                Toggle("When playback starts", isOn: $store.settings.notifyOnPlaybackStart)
-                Picker("Style", selection: $store.settings.notifyStyle) {
-                    Text("Floating banner").tag(NotifyStyle.banner)
-                    Text("Dynamic Notch").tag(NotifyStyle.notch)
-                }
-                .pickerStyle(.segmented)
-                if s.notifyStyle == .notch && !s.notchEnabled {
-                    Text("The Dynamic Notch is off (Settings › Notch), so notifications use the banner.").font(.caption).foregroundStyle(.secondary)
-                }
-                SliderRow(title: "Duration", value: $store.settings.notifyDuration, range: Settings.notifyDurationRange, step: 0.5,
-                          format: { String(format: "%.1f s", $0) })
-                if s.notifyStyle == .banner || !s.notchEnabled {
-                    Picker("Position", selection: $store.settings.notifyPosition) {
-                        Text("Top left").tag(BannerPosition.topLeft)
-                        Text("Top center").tag(BannerPosition.topCenter)
-                        Text("Top right").tag(BannerPosition.topRight)
-                        Text("Bottom left").tag(BannerPosition.bottomLeft)
-                        Text("Bottom center").tag(BannerPosition.bottomCenter)
-                        Text("Bottom right").tag(BannerPosition.bottomRight)
-                    }
-                    Picker("Displays", selection: $store.settings.notifyDisplays) {
-                        Text("Main display").tag(NotchDisplays.main)
-                        Text("Chosen display").tag(NotchDisplays.selected)
-                        Text("All displays").tag(NotchDisplays.all)
-                    }
-                    if s.notifyDisplays == .selected {
-                        Picker("Display", selection: $store.settings.notifyDisplayID) {
-                            if !NSScreen.screens.map(ScreenGeometry.id(of:)).contains(s.notifyDisplayID) { Text("Choose…").tag(s.notifyDisplayID) }
-                            ForEach(NSScreen.screens, id: \.self) { Text($0.localizedName).tag(ScreenGeometry.id(of: $0)) }
-                        }
-                    }
-                }
-                Toggle("Tint with album artwork colors", isOn: $store.settings.notifyArtworkColors)
-                Button("Show Test Notification") { NotificationCenter.default.post(name: .auralisTestNotification, object: nil) }
-                    .disabled(session.current == nil)
-                Text("Shown once per song: switching sources, a metadata refresh or a pause shorter than two seconds doesn't repeat it. Not shown on displays running a full-screen app.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    static func describe(_ state: LyricsState) -> String {
-        switch state {
-        case .off: return "Lyrics are off"
-        case .loading: return "Looking…"
-        case .synced(_, let source): return "Timed lyrics from \(source)"
-        case .plain(_, let source): return "Lyrics from \(source) (not timed)"
-        case .instrumental(let source): return "Instrumental (\(source))"
-        case .unavailable: return "None found"
-        case .failed: return "Lookup failed"
-        }
-    }
-}
-
-private struct DiagnosticsTab: View {
-    let session: MusicSessionManager
-    let store: SettingsStore
     @State private var automation: [ProviderKind: String] = [:]
 
     var body: some View {
-        Form {
+        PaneForm {
+            PaneHeader(pane: .diagnostics, summary: "Connection status for each music source, permissions and a demo track for testing.")
             Section("Current session") {
                 LabeledContent("Selected source", value: session.current.map { "\($0.appName) (\($0.provider.displayName))" } ?? "None")
                 LabeledContent("Track", value: session.current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "—")
@@ -916,13 +1247,16 @@ private struct DiagnosticsTab: View {
                     }
                 }
             }
-            Section("Browsers & system Now Playing") {
-                statusRows(.system)
-                Text("Chrome, Safari and other apps publish Media Session metadata (YouTube, YouTube Music, …) to macOS Now Playing. Auralis reads it through a helper hosted by /usr/bin/perl because macOS restricts the private MediaRemote framework. This is unsupported by Apple and may stop working after a macOS update; Spotify and Music keep working through AppleScript.")
-                    .font(.caption).foregroundStyle(.secondary)
-                LabeledContent("Browser extension bridge", value: "Not implemented (not needed while system Now Playing works)")
-            }
             Section {
+                statusRows(.system)
+                LabeledContent("Browser extension bridge", value: "Not implemented (not needed while system Now Playing works)")
+            } header: {
+                Text("Browsers & system Now Playing")
+            } footer: {
+                Note("Chrome, Safari and other apps publish Media Session metadata (YouTube, YouTube Music, …) to macOS Now Playing. Auralis reads it through a helper hosted by /usr/bin/perl because macOS restricts the private MediaRemote framework. This is unsupported by Apple and may stop working after a macOS update; Spotify and Music keep working through AppleScript.")
+            }
+            Section("Testing") {
+                Toggle("Demo mode (generated track, for testing the UI)", isOn: $store.settings.demoMode)
                 HStack {
                     Button("Refresh Music Detection") { session.refreshAll(); recheckAll() }
                     Button("Copy Diagnostics Report") {
@@ -932,7 +1266,6 @@ private struct DiagnosticsTab: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear(perform: recheckAll)
     }
 
@@ -940,7 +1273,7 @@ private struct DiagnosticsTab: View {
     private func statusRows(_ kind: ProviderKind) -> some View {
         let status = session.statuses[kind]
         LabeledContent("Status", value: status.map { Self.describe($0.state) } ?? "Not started")
-        if let detail = status?.detail, !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+        if let detail = status?.detail, !detail.isEmpty { Note(detail).textSelection(.enabled) }
         if let date = status?.lastUpdate { LabeledContent("Last update", value: date.formatted(date: .omitted, time: .standard)) }
     }
 

@@ -115,12 +115,19 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
     func openSettings() {
         if settingsWindow == nil {
-            let window = NSWindow(contentViewController: NSHostingController(
-                rootView: SettingsView(store: settings, session: session, shortcuts: shortcuts)))
-            window.title = "Auralis Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            let controller = NSHostingController(rootView: SettingsView(store: settings, session: session, shortcuts: shortcuts))
+            // The window is resizable; SwiftUI only sets its minimum size.
+            controller.sizingOptions = [.minSize]
+            let window = NSWindow(contentViewController: controller)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.toolbar = NSToolbar(identifier: "AuralisSettings")
+            window.toolbarStyle = .unified
+            // SwiftUI retitles the window on each pane switch, but not for the pane it opens on.
+            window.title = (UserDefaults.standard.string(forKey: SettingsPane.storageKey).flatMap(SettingsPane.init) ?? .general).title
             window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 820, height: 640))
             window.center()
+            window.setFrameAutosaveName("AuralisSettings")
             settingsWindow = window
         }
         NSApp.activate(ignoringOtherApps: true)

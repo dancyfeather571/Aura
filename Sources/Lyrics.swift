@@ -256,9 +256,9 @@ final class LyricsService {
         if online { return await LRCLIB.lookup(snapshot) }
         switch fromMusic {
         case true:
-            return .unavailable("Music only shares lyrics saved with your own files, and this song has none. Turn on online lookup (LRCLIB) in Settings › Lyrics.")
+            return .unavailable("Music only shares lyrics saved with your own files, and this song has none. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications.")
         case false:
-            return .unavailable("\(snapshot.appName) doesn't share lyrics with other apps. Turn on online lookup (LRCLIB) in Settings › Lyrics.")
+            return .unavailable("\(snapshot.appName) doesn't share lyrics with other apps. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications.")
         }
     }
 }
