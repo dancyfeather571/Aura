@@ -184,7 +184,8 @@ struct MiniPlayerView: View {
         let art = session.artwork(side: m.art, scale: 2)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         return ZStack {
             DiscView(style: s.miniLayout.disc ?? .cd, artwork: art, artworkKey: session.current?.artworkKey, side: m.art,
-                     spinning: s.miniLayout.spins && session.current?.isPlaying == true, speed: s.animationSpeed)
+                     spinning: s.miniLayout.spins && session.current?.isPlaying == true, speed: s.animationSpeed,
+                     label: CGFloat(s.miniVinylLabel))
                 .allowsHitTesting(false)
             if showsControls(s) {
                 TransportControls(session: session, size: m.controls, accent: s.miniAccentColor, spacing: m.controls * 0.1,
@@ -446,6 +447,8 @@ struct DiscView: NSViewRepresentable {
     let side: CGFloat
     let spinning: Bool
     let speed: Double
+    /// Vinyl label diameter as a fraction of the record's.
+    var label = DockTileRenderer.defaultVinylLabel
 
     func makeNSView(context: Context) -> DiscLayerView { DiscLayerView() }
     func updateNSView(_ view: DiscLayerView, context: Context) { view.update(self) }
@@ -484,8 +487,8 @@ struct DiscView: NSViewRepresentable {
         func update(_ disc: DiscView) {
             // 2× covers Retina; Core Animation's trilinear filter scales it down on 1× displays.
             let pixels = Int((disc.side * 2).rounded())
-            let key = "\(disc.style.rawValue)|\(disc.artworkKey ?? "-")|\(disc.artwork != nil)|\(pixels)"
-            if key != renderedKey, let parts = DockTileRenderer.discParts(disc.style, artwork: disc.artwork, pixels: pixels) {
+            let key = "\(disc.style.rawValue)|\(disc.artworkKey ?? "-")|\(disc.artwork != nil)|\(pixels)|\(disc.label)"
+            if key != renderedKey, let parts = DockTileRenderer.discParts(disc.style, artwork: disc.artwork, pixels: pixels, label: disc.label) {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 under.contents = parts.under

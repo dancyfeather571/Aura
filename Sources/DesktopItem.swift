@@ -329,7 +329,8 @@ struct DesktopItemView: View {
         if let disc = layout.disc {
             DiscView(style: disc, artwork: session.artwork(side: side, scale: 2)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
                      artworkKey: session.current?.artworkKey, side: side,
-                     spinning: layout.spins && session.current?.isPlaying == true, speed: s.animationSpeed)
+                     spinning: layout.spins && session.current?.isPlaying == true, speed: s.animationSpeed,
+                     label: CGFloat(s.miniVinylLabel))
                 .frame(width: side, height: side)
                 .allowsHitTesting(false)
         } else {

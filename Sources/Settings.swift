@@ -150,6 +150,8 @@ struct Settings: Codable, Equatable {
     var artworkShowImage = true
     var textPlacement = TextPlacement.overlay
     var controlsMode = ControlsMode.hover
+    /// Vinyl and Spinning Vinyl (Mini Player and desktop item): the label artwork's diameter as a fraction of the record's.
+    var miniVinylLabel = Double(DockTileRenderer.defaultVinylLabel)
     /// Scrolling for title and artist lines that don't fit (Mini Player, Dock companion, desktop item, menu bar, notch).
     var marquee = MarqueeSettings()
     /// `artwork.placement` and `artworkSize` always belong to the current mode; change it with `setMiniMode`.
@@ -184,6 +186,8 @@ struct Settings: Codable, Equatable {
     /// Shows Auralis in the Dock and ⌘-Tab. Off keeps it a menu bar agent, as before.
     var dockTileEnabled = false
     var dockTileStyle = DockTileStyle.square
+    /// The vinyl Dock icon's label artwork diameter, separate from the Mini Player's.
+    var dockTileVinylLabel = Double(DockTileRenderer.defaultVinylLabel)
     var dockTileSpin = true
 
     // Menu bar: optional Controls and Player items beside the Auralis icon, which is unchanged.

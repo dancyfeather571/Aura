@@ -194,6 +194,17 @@ private struct SliderRow: View {
     }
 }
 
+/// The vinyl label artwork's diameter, shown as a share of the record's diameter.
+private struct VinylLabelSlider: View {
+    @Binding var value: Double
+
+    var body: some View {
+        SliderRow(title: "Vinyl artwork size", value: $value, range: DockTileRenderer.vinylLabelRange, step: 0.01,
+                  format: { "\(Int(($0 * 100).rounded()))%" })
+            .help("How much of the record the album artwork in the middle covers. 36% is the original look.")
+    }
+}
+
 private struct ColorChoice: View {
     let title: String
     @Binding var choice: VisualizerColor
@@ -518,7 +529,8 @@ private struct DesktopPane: View {
             Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 12) {
                     ForEach(DockTileStyle.allCases, id: \.self) { style in
-                        StyleTile(style: style, selected: store.settings.dockTileStyle == style, artwork: previewArt) {
+                        StyleTile(style: style, selected: store.settings.dockTileStyle == style, artwork: previewArt,
+                                  label: CGFloat(store.settings.dockTileVinylLabel)) {
                             store.settings.dockTileStyle = style
                         }
                     }
@@ -526,6 +538,9 @@ private struct DesktopPane: View {
                 .padding(.vertical, 4)
                 if store.settings.dockTileStyle.isDisc {
                     Toggle("Spin while playing", isOn: $store.settings.dockTileSpin)
+                }
+                if store.settings.dockTileStyle == .vinyl {
+                    VinylLabelSlider(value: $store.settings.dockTileVinylLabel)
                 }
             } header: {
                 Text("Icon artwork")
@@ -545,13 +560,14 @@ private struct DesktopPane: View {
         let style: DockTileStyle
         let selected: Bool
         let artwork: CGImage?
+        var label = DockTileRenderer.defaultVinylLabel
         let action: () -> Void
 
         var body: some View {
             Button(action: action) {
                 VStack(spacing: 4) {
                     Group {
-                        if let image = DockTileRenderer.render(style, artwork: artwork, angle: 0.4, pixels: 128) {
+                        if let image = DockTileRenderer.render(style, artwork: artwork, angle: 0.4, pixels: 128, label: label) {
                             Image(decorative: image, scale: 2)
                         } else {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)).resizable()
@@ -643,6 +659,9 @@ private struct MiniPlayerPane: View {
                 Text("Always").tag(ControlsMode.always)
                 Text("Never").tag(ControlsMode.never)
             }
+            if store.settings.desktopLayout.disc == .vinyl {
+                VinylLabelSlider(value: $store.settings.miniVinylLabel)
+            }
             LabeledContent("Finder icon size", value: "\(Int(options.iconSize)) pt")
             LabeledContent("Finder text size", value: "\(Int(options.textSize)) pt, label \(options.labelOnBottom ? "below" : "beside") the icon")
             LabeledContent("Avoid Finder's icons", value: AXIsProcessTrusted() ? "On" : "Needs Accessibility access")
@@ -678,6 +697,7 @@ private struct MiniPlayerPane: View {
                     ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             }
+            if layout.disc == .vinyl { VinylLabelSlider(value: $store.settings.miniVinylLabel) }
         } header: {
             Text("Style")
         } footer: {
