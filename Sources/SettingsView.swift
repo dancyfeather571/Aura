@@ -1217,6 +1217,76 @@ private struct LyricAnimationSection: View {
                 }
             }
         }
+        ReactiveLyricsSection(store: store, reduceMotion: reduceMotion)
+    }
+}
+
+/// Effects that follow the music's sound, on top of the animation style (Sweep + Dynamic, for example).
+private struct ReactiveLyricsSection: View {
+    @Bindable var store: SettingsStore
+    let reduceMotion: Bool
+
+    var body: some View {
+        let s = store.settings
+        Section {
+            Picker("Reactive effects", selection: $store.settings.lyricsReactive) {
+                Text("Off").tag(LyricReactiveMode.off)
+                Text("Manual").tag(LyricReactiveMode.manual)
+                Text("Dynamic").tag(LyricReactiveMode.dynamic)
+            }
+            .pickerStyle(.segmented)
+            if s.lyricsReactive != .off {
+                ReactiveStatus(reduceMotion: reduceMotion || s.lyricsReduceMotion)
+                if s.lyricsReactive == .dynamic {
+                    SliderRow(title: "Intensity", value: $store.settings.lyricsDynamicIntensity, range: 0...1, step: 0.05, format: Self.percent)
+                }
+                let dynamic = s.lyricsReactive == .dynamic
+                effect("Jitter", \.jitter, amount: dynamic ? "Max shake" : "Shake", rate: "Speed", dynamic: dynamic)
+                effect("Radiance", \.radiance, amount: dynamic ? "Max glow" : "Glow", rate: "Spread", dynamic: dynamic)
+                effect("Wave", \.wave, amount: dynamic ? "Max height" : "Height", rate: "Speed", sensitivity: "Responsiveness", dynamic: dynamic)
+                effect("Impact", \.impact, amount: dynamic ? "Max strength" : "Strength", rate: "Recovery", dynamic: dynamic)
+                effect("Shimmer", \.shimmer, amount: dynamic ? "Max intensity" : "Intensity", rate: "Speed", dynamic: dynamic)
+            }
+        } header: {
+            Text("Reactive lyrics")
+        } footer: {
+            Note("Reactive effects move the line being sung with the music: Auralis listens to the playing app's sound only (never the microphone or other apps), analyzes it in memory, and never records, saves or sends it. macOS asks once for System Audio Recording. Manual uses each effect as set; Dynamic decides how much of each from loudness, bass, rhythm and changes in the sound, up to each maximum. Lyric timing always comes from the lyrics, never from the audio. With Reduce Motion, only a still glow remains.")
+        }
+    }
+
+    static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
+
+    @ViewBuilder
+    private func effect(_ name: String, _ path: WritableKeyPath<LyricEffects, LyricEffect>, amount: String, rate: String,
+                        sensitivity: String = "Sensitivity", dynamic: Bool) -> some View {
+        let binding = $store.settings.lyricsEffects[dynamicMember: path]
+        DisclosureGroup {
+            SliderRow(title: amount, value: binding.amount, range: 0...1, step: 0.05, format: Self.percent)
+            SliderRow(title: rate, value: binding.rate, range: 0...1, step: 0.05, format: Self.percent)
+            // Dynamic sets how much the sound drives each effect itself.
+            if !dynamic {
+                SliderRow(title: sensitivity, value: binding.sensitivity, range: 0...1, step: 0.05, format: Self.percent)
+            }
+        } label: {
+            Toggle(name, isOn: binding.enabled)
+        }
+    }
+}
+
+/// Whether the effects are really hearing the music right now, so they never seem to react when they can't.
+private struct ReactiveStatus: View {
+    let reduceMotion: Bool
+
+    var body: some View {
+        let (symbol, color, text): (String, Color, String) = {
+            if reduceMotion { return ("figure.walk.motion.trianglebadge.exclamationmark", .secondary, "Reduce Motion is on: effects are paused and lyrics keep a still glow.") }
+            switch LyricAudio.shared.status {
+            case .idle: return ("waveform", .secondary, "Listens to the music once timed lyrics are playing.")
+            case .live(let app): return ("waveform", .green, "Live: reacting to \(app).")
+            case .inactive(let reason): return ("waveform.slash", .orange, "Live reactivity is inactive. \(reason)")
+            }
+        }()
+        Label { Text(text).font(.caption).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: symbol).foregroundStyle(color) }
     }
 }
 
@@ -1241,7 +1311,8 @@ private struct LyricsPreview: View {
         TimelineView(.periodic(from: start, by: Self.loop)) { context in
             let playback = PlaybackSnapshot(provider: .demo, appName: "Preview", title: "Preview", artist: nil, album: nil,
                                             isPlaying: true, duration: Self.loop, elapsed: 0, elapsedAt: context.date)
-            SyncedLyrics(lines: Self.lines, playback: playback, settings: settings, artwork: artwork, reduceMotion: reduceMotion)
+            SyncedLyrics(lines: Self.lines, playback: playback, settings: settings, artwork: artwork, reduceMotion: reduceMotion,
+                         simulatedAudio: true)
         }
         .frame(height: max(150, settings.lyricsFontSize * 7))
         .background {
@@ -1253,6 +1324,16 @@ private struct LyricsPreview: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            // The preview's effects follow made-up audio, never the real music.
+            if settings.lyricsReactive != .off && !reduceMotion && !settings.lyricsReduceMotion {
+                Label("Simulated audio", systemImage: "waveform.badge.magnifyingglass")
+                    .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.thinMaterial, in: Capsule())
+                    .padding(8)
+            }
+        }
         .allowsHitTesting(false)
     }
 }
@@ -1618,6 +1699,7 @@ private struct DiagnosticsPane: View {
             }
             Section {
                 LabeledContent("Lyric timing", value: LyricTimingDiagnostics.shared.summary)
+                LabeledContent("Reactive lyrics", value: LyricAudio.shared.summary)
             } header: {
                 Text("Lyrics")
             } footer: {

@@ -424,6 +424,31 @@ final class LyricAudio {
         stopTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in self?.stopAll() }
     }
 
+    /// Cost of posing reactive lines on the main thread: frames posed and the time they took (numbers only).
+    @ObservationIgnored private(set) var frames = 0
+    @ObservationIgnored private(set) var frameTime: TimeInterval = 0
+
+    func posed(in seconds: TimeInterval) {
+        frames += 1
+        frameTime += seconds
+    }
+
+    var summary: String {
+        var parts: [String] = []
+        switch status {
+        case .idle: parts.append("Not listening.")
+        case .live(let app): parts.append("Listening to \(app).")
+        case .inactive(let reason): parts.append("Inactive: \(reason)")
+        }
+        if let m = measurements {
+            parts.append(String(format: "Output latency %.1f ms (device-reported), analysis lag %.1f ms.", m.outputLatency * 1000, m.analysisLag * 1000))
+        }
+        if frames > 0 {
+            parts.append(String(format: "%d frames posed, %.3f ms each on average.", frames, frameTime / Double(frames) * 1000))
+        }
+        return parts.joined(separator: " ")
+    }
+
     /// Live features heard at `time`, or nil (capture off, failed, or silent).
     func features(at time: CFTimeInterval) -> AudioFeatures? { capture?.features(at: time) }
 

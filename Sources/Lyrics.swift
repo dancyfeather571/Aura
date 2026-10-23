@@ -662,9 +662,15 @@ struct SyncedLyrics: View {
     let settings: Settings
     let artwork: NSColor?
     let reduceMotion: Bool
+    /// Reactive effects follow `SimulatedAudio` instead of the music (the settings preview).
+    var simulatedAudio = false
 
     var body: some View {
-        let look = LyricLook(settings, artwork: artwork, reduceMotion: reduceMotion)
+        let look = {
+            var look = LyricLook(settings, artwork: artwork, reduceMotion: reduceMotion)
+            look.reactive?.simulated = simulatedAudio
+            return look
+        }()
         FollowingLyrics(lines: lines, playback: playback) { current in
             SyncedLines(lines: lines, current: current, playback: playback, look: look, animation: reduceMotion ? nil : settings.animation(0.4))
         }

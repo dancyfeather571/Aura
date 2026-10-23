@@ -235,6 +235,17 @@ final class LyricReactorTests: XCTestCase {
         XCTAssertEqual(old.lyricsEffects, LyricEffects())
     }
 
+    func testAnotherAppsSongMovesCaptureToThatApp() {
+        let audio = LyricAudio()
+        let line = NSObject(), next = NSObject()
+        audio.want(line, bundleID: "com.example.first-\(UUID())", app: "First")
+        audio.want(next, bundleID: "com.example.second-\(UUID())", app: "Second")
+        guard case .inactive(let reason) = audio.status else { return XCTFail("expected inactive, got \(audio.status)") }
+        XCTAssertTrue(reason.contains("Second"), "a new song in another app is listened to right away, not after a retry delay")
+        audio.release(line)
+        audio.release(next)
+    }
+
     func testCaptureFailureIsReportedNotHidden() {
         let audio = LyricAudio()
         let holder = NSObject()

@@ -817,7 +817,9 @@ final class LyricLineLayerView: NSView {
     /// Lyric timing never comes from audio: the song position places the swell, the waves and the sweep.
     @objc private func step(_ link: CADisplayLink) {
         guard look?.reactive != nil, let playback else { return stopReacting(animated: false) }
+        let started = CACurrentMediaTime()
         let levels = react(song: (playback.position() ?? 0) + LyricLine.lead, host: link.targetTimestamp)
+        LyricAudio.shared.posed(in: CACurrentMediaTime() - started)
         // Paused and at rest: nothing moves until playback resumes (activate unpauses).
         if !playback.isPlaying && levels.settled { link.isPaused = true }
     }
