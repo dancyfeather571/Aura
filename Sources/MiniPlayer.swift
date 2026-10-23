@@ -110,7 +110,7 @@ struct MiniPlayerView: View {
                 card(s, MiniPlayerMetrics(s))
             }
         }
-        .marqueeScope(store)
+        .marqueeScope(store, .miniPlayer)
     }
 
     private func card(_ s: Settings, _ m: MiniPlayerMetrics) -> some View {

@@ -47,4 +47,19 @@ final class MarqueeTests: XCTestCase {
         XCTAssertEqual(synced.duration, 5, accuracy: 0.001, "synced lines take the longest line's time")
         XCTAssertEqual(synced.offsets, [0, -40])
     }
+
+    func testLocationsDefaultToWhereScrollingAlreadyWorked() {
+        // Saved before per-location settings existed: scrolling on, no location keys.
+        let old = try! JSONSerialization.data(withJSONObject: ["marquee": ["enabled": true, "style": "bounce"]])
+        let m = Settings.decode(old).marquee
+        for surface in [MarqueeSurface.dock, .miniPlayer, .desktopItem, .menuBar, .notch] {
+            XCTAssertTrue(m.applies(to: surface), "\(surface) already scrolled")
+        }
+        XCTAssertFalse(m.applies(to: .notifications), "new locations start off")
+        XCTAssertFalse(m.applies(to: .lyrics))
+        XCTAssertEqual(m.style, .bounce)
+        var mixed = m
+        mixed.miniPlayer = false
+        XCTAssertTrue(mixed.applies(to: .desktopItem), "Mini Player and Desktop Widget are separate")
+    }
 }

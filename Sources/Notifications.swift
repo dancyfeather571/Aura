@@ -96,11 +96,12 @@ struct SongBannerView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("NOW PLAYING" + (current.map { " · \($0.appName.uppercased())" } ?? ""))
                     .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
-                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing")
-                    .font(.system(size: 14, weight: type.titleWeight, design: type.design)).lineLimit(1)
-                Text(current.map { $0.artist ?? $0.appName } ?? "")
-                    .font(.system(size: 12, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing",
+                            font: .system(size: 14, weight: type.titleWeight, design: type.design))
+                MarqueeText(current.map { $0.artist ?? $0.appName } ?? "", font: .system(size: 12, design: type.design))
+                    .foregroundStyle(.secondary)
             }
+            .marqueeScope(store, .notifications)
             Spacer(minLength: 0)
         }
         .padding(12)

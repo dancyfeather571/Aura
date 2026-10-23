@@ -299,7 +299,7 @@ struct DesktopItemView: View {
         }
         .padding(margin)
         .animation(store.settings.animation(0.2), value: ui.hovering)
-        .marqueeScope(store)
+        .marqueeScope(store, .desktopItem)
     }
 
     private var icon: some View {

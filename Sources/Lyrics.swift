@@ -336,11 +336,12 @@ struct LyricsWindowView: View {
         let current = session.current
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing")
-                    .font(.system(size: 14, weight: type.titleWeight, design: type.design)).lineLimit(1)
-                Text(current.map { $0.artist ?? $0.appName } ?? "Lyrics")
-                    .font(.system(size: 12, design: type.design)).foregroundStyle(.secondary).lineLimit(1)
+                MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing",
+                            font: .system(size: 14, weight: type.titleWeight, design: type.design))
+                MarqueeText(current.map { $0.artist ?? $0.appName } ?? "Lyrics", font: .system(size: 12, design: type.design))
+                    .foregroundStyle(.secondary)
             }
+            .marqueeScope(store, .lyrics)
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
             .allowsHitTesting(false) // The header drags the window.
             LyricsBody(session: session, settings: s)

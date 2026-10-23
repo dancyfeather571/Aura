@@ -1206,7 +1206,7 @@ private struct ScrollingTextSection: View {
                 .padding(.vertical, 8).padding(.horizontal, 12)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .frame(maxWidth: .infinity)
-                .marqueeScope(store)
+                .marqueeScope(store, nil)
                 Picker("Style", selection: $store.settings.marquee.style) {
                     Text("Pause, scroll, pause").tag(MarqueeStyle.pauseScroll)
                     Text("Bounce back and forth").tag(MarqueeStyle.bounce)
@@ -1236,8 +1236,25 @@ private struct ScrollingTextSection: View {
             Text("Scrolling text")
         } footer: {
             Note(m.enabled
-                 ? "Only lines that don't fit move; the rest stay still. Used by the Mini Player, Dock companion, desktop item, menu bar and Dynamic Notch. With Reduce Motion on (System Settings › Accessibility › Display), long lines truncate instead."
+                 ? "Only lines that don't fit move; the rest stay still, and nothing changes size. With Reduce Motion on (System Settings › Accessibility › Display), long lines truncate instead."
                  : "Long titles and artists are shortened with “…”.")
+        }
+        if m.enabled {
+            Section {
+                Toggle("Dock Companion", isOn: $store.settings.marquee.dock)
+                Toggle("Mini Player", isOn: $store.settings.marquee.miniPlayer)
+                Toggle("Desktop Widget", isOn: $store.settings.marquee.desktopItem)
+                Toggle("Menu Bar Player", isOn: $store.settings.marquee.menuBar)
+                Toggle("Dynamic Notch", isOn: $store.settings.marquee.notch)
+                Toggle("Song Notifications", isOn: $store.settings.marquee.notifications)
+                Toggle("Lyrics Window", isOn: $store.settings.marquee.lyrics)
+                    .help("The song title and artist at the top; lyric lines wrap and never scroll.")
+            } header: {
+                Text("Apply Scrolling To")
+            } footer: {
+                Note("Song notifications show for a few seconds, so keep the start delay short there. In the Lyrics Window only the title and artist at the top scroll.")
+            }
+            .toggleStyle(.checkbox)
         }
     }
 }

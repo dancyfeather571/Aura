@@ -15,6 +15,9 @@ enum MarqueeStyle: String, Codable, CaseIterable {
 
 enum MarqueeDirection: String, Codable, CaseIterable { case left, right }
 
+/// The places that show title and artist lines.
+enum MarqueeSurface { case dock, miniPlayer, desktopItem, menuBar, notch, notifications, lyrics }
+
 struct MarqueeSettings: Codable, Equatable {
     /// Off by default: long titles truncate as they always have.
     var enabled = false
@@ -28,6 +31,26 @@ struct MarqueeSettings: Codable, Equatable {
     var startDelay = 2.0
     /// At each end, for the pausing styles.
     var pause = 1.5
+    // Where scrolling applies. The first five scrolled from the start; notifications and lyrics are newer and start off.
+    var dock = true
+    var miniPlayer = true
+    var desktopItem = true
+    var menuBar = true
+    var notch = true
+    var notifications = false
+    var lyrics = false
+
+    func applies(to surface: MarqueeSurface) -> Bool {
+        switch surface {
+        case .dock: return dock
+        case .miniPlayer: return miniPlayer
+        case .desktopItem: return desktopItem
+        case .menuBar: return menuBar
+        case .notch: return notch
+        case .notifications: return notifications
+        case .lyrics: return lyrics
+        }
+    }
 
     static let speedRange = 10.0...80.0
     static let delayRange = 0.0...6.0
@@ -102,16 +125,23 @@ extension EnvironmentValues {
 
 private struct MarqueeScope: ViewModifier {
     let store: SettingsStore
+    let surface: MarqueeSurface?
     @State private var group = MarqueeGroup()
 
     func body(content: Content) -> some View {
-        content.environment(\.marquee, store.settings.marquee).environment(\.marqueeGroup, group)
+        let settings = store.settings.marquee
+        content
+            .environment(\.marquee, surface.map(settings.applies) ?? true ? settings : nil)
+            .environment(\.marqueeGroup, group)
     }
 }
 
 extension View {
-    /// Lets the `MarqueeText` inside scroll with the current settings; lines inside one scope sync with each other.
-    func marqueeScope(_ store: SettingsStore) -> some View { modifier(MarqueeScope(store: store)) }
+    /// Lets the `MarqueeText` inside scroll with the current settings when scrolling applies to `surface` (`nil`: the
+    /// Settings preview, always); lines inside one scope sync with each other.
+    func marqueeScope(_ store: SettingsStore, _ surface: MarqueeSurface?) -> some View {
+        modifier(MarqueeScope(store: store, surface: surface))
+    }
 }
 
 /// One line of metadata that scrolls when it doesn't fit, and otherwise is exactly the truncated `Text` it replaces:
@@ -137,6 +167,8 @@ struct MarqueeText: View {
     @Environment(\.marqueeGroup) private var group
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.self) private var environment
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var colorScheme
     @State private var id = UUID()
     @State private var natural = CGSize.zero
     @State private var available: CGFloat = 0
@@ -188,28 +220,33 @@ struct MarqueeText: View {
         .environment(\.self, environment)
         // A soft edge where the text is cut, instead of slicing a letter; wide for the faded ticker.
         let fade = min(s.style == .fadeLoop ? available * 0.12 : 6, available / 4)
-        return MarqueeLayer(content: AnyView(content), contentSize: CGSize(width: loops ? natural.width * 2 + Self.gap : natural.width,
-                                                                          height: natural.height),
-                            plan: plan, begin: (synced ? group?.epoch ?? epoch : epoch) + s.startDelay, fade: fade, key: key)
+        let size = CGSize(width: loops ? natural.width * 2 + Self.gap : natural.width, height: natural.height)
+        return MarqueeLayer(content: AnyView(content), contentSize: size, plan: plan,
+                            begin: (synced ? group?.epoch ?? epoch : epoch) + s.startDelay, fade: fade,
+                            renderKey: "\(key)|\(size)|\(scale)|\(colorScheme)|\(loops)", scale: scale)
     }
 }
 
-/// Hosts the scrolling copy in a layer and runs the plan on it.
+/// Draws the scrolling copy once into an image on a plain layer it owns and plays the plan on that layer with a
+/// repeating Core Animation animation, run by the render server.
 private struct MarqueeLayer: NSViewRepresentable {
     let content: AnyView
     let contentSize: CGSize
     let plan: MarqueePlan
     let begin: CFTimeInterval
     let fade: CGFloat
-    let key: String
+    /// Changes when the drawing must be redone (text, size, appearance).
+    let renderKey: String
+    let scale: CGFloat
 
     func makeNSView(context: Context) -> MarqueeLayerView { MarqueeLayerView() }
     func updateNSView(_ view: MarqueeLayerView, context: Context) { view.update(self) }
 
     final class MarqueeLayerView: NSView {
-        private let host = NSHostingView(rootView: AnyView(EmptyView()))
+        private let strip = CALayer()
         private let mask = CAGradientLayer()
-        private var running: (plan: MarqueePlan, begin: CFTimeInterval, key: String)?
+        private var running: (plan: MarqueePlan, begin: CFTimeInterval)?
+        private var rendered: String?
         private var contentSize = CGSize.zero
         private var fade: CGFloat = 0
 
@@ -220,9 +257,9 @@ private struct MarqueeLayer: NSViewRepresentable {
             mask.startPoint = CGPoint(x: 0, y: 0.5)
             mask.endPoint = CGPoint(x: 1, y: 0.5)
             layer?.mask = mask
-            host.sizingOptions = []
-            host.wantsLayer = true
-            addSubview(host)
+            strip.anchorPoint = .zero
+            strip.contentsGravity = .bottomLeft
+            layer?.addSublayer(strip)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -230,32 +267,42 @@ private struct MarqueeLayer: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil } // Clicks reach whatever is underneath.
 
         func update(_ marquee: MarqueeLayer) {
-            host.rootView = marquee.content
             contentSize = marquee.contentSize
             fade = marquee.fade
+            if rendered != marquee.renderKey {
+                rendered = marquee.renderKey
+                let renderer = ImageRenderer(content: marquee.content.frame(width: ceil(contentSize.width), height: ceil(contentSize.height)))
+                renderer.scale = marquee.scale
+                strip.contents = renderer.cgImage
+                strip.contentsScale = marquee.scale
+            }
             needsLayout = true
-            guard running?.plan != marquee.plan || running?.begin != marquee.begin || running?.key != marquee.key else { return }
-            running = (marquee.plan, marquee.begin, marquee.key)
-            animate()
+            guard running?.plan != marquee.plan || running?.begin != marquee.begin else { return }
+            running = (marquee.plan, marquee.begin)
+            play()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { play() } // Animations are tied to the layer's time in its window.
         }
 
         override func layout() {
             super.layout()
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            host.frame = CGRect(x: 0, y: ((bounds.height - contentSize.height) / 2).rounded(), width: ceil(contentSize.width),
-                                height: ceil(contentSize.height))
+            strip.frame = CGRect(x: 0, y: ((bounds.height - contentSize.height) / 2).rounded(),
+                                 width: ceil(contentSize.width), height: ceil(contentSize.height))
             mask.frame = bounds
             let edge = bounds.width > 0 ? Double(fade / bounds.width) : 0
             mask.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
             mask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
             CATransaction.commit()
-            if host.layer?.animation(forKey: "marquee") == nil { animate() } // AppKit can replace the layer.
         }
 
-        private func animate() {
-            guard let layer = host.layer, let running else { return }
-            layer.removeAllAnimations()
+        private func play() {
+            strip.removeAllAnimations()
+            guard let running, window != nil else { return }
             func keyframes(_ path: String, _ values: [Double]) -> CAKeyframeAnimation {
                 let animation = CAKeyframeAnimation(keyPath: path)
                 animation.values = values
@@ -264,14 +311,14 @@ private struct MarqueeLayer: NSViewRepresentable {
                 return animation
             }
             let group = CAAnimationGroup()
-            group.animations = [keyframes("transform.translation.x", running.plan.offsets), keyframes("opacity", running.plan.opacities)]
+            group.animations = [keyframes("position.x", running.plan.offsets), keyframes("opacity", running.plan.opacities)]
             group.duration = running.plan.duration
             group.repeatCount = .infinity
-            // Before the start delay ends the first keyframe (the resting position) shows.
-            group.beginTime = layer.convertTime(running.begin, from: nil)
+            // Shared start (Core Animation time); before the start delay ends the first keyframe (at rest) shows.
+            group.beginTime = strip.convertTime(running.begin, from: nil)
             group.fillMode = .backwards
             group.isRemovedOnCompletion = false
-            layer.add(group, forKey: "marquee")
+            strip.add(group, forKey: "marquee")
         }
     }
 }

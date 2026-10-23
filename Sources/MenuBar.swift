@@ -179,7 +179,7 @@ struct MenuBarPlayerView: View {
         .padding(.horizontal, MenuBarController.padding)
         .fixedSize()
         .frame(maxHeight: .infinity)
-        .marqueeScope(store)
+        .marqueeScope(store, .menuBar)
     }
 
     @ViewBuilder

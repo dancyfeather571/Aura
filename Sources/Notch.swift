@@ -185,7 +185,7 @@ struct NotchView: View {
         .environment(\.colorScheme, .dark)
         .animation(s.notchAnimation, value: phase)
         .animation(s.notchAnimation, value: size)
-        .marqueeScope(store)
+        .marqueeScope(store, .notch)
     }
 
     // MARK: Compact: song info either side of the camera
