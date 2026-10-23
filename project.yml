@@ -15,11 +15,12 @@ targets:
   Auralis:
     type: application
     platform: macOS
-    sources: [Sources, Resources]
+    sources: [Sources, Resources, Shared]
     dependencies:
       - target: AuralisNowPlaying
         embed: false
         link: false
+      - target: WallposterWidget
     postCompileScripts:
       - name: Embed Now Playing helper
         script: |
@@ -40,12 +41,33 @@ targets:
       path: Sources/Auralis.entitlements
       properties:
         com.apple.security.automation.apple-events: true
+        com.apple.security.application-groups: [UHDS4989DY.com.alemartinez.Auralis]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alemartinez.Auralis
         ASSETCATALOG_COMPILER_APPICON_NAME: Aura
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+  WallposterWidget:
+    type: app-extension
+    platform: macOS
+    sources: [Widget, Shared]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Wallposter
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/WallposterWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups: [UHDS4989DY.com.alemartinez.Auralis]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alemartinez.Auralis.Wallposter
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
   AuralisNowPlaying:
     type: library.dynamic
     platform: macOS

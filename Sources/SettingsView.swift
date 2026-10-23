@@ -1,6 +1,7 @@
 import AppKit
 import ServiceManagement
 import SwiftUI
+import WidgetKit
 
 struct SettingsView: View {
     @Bindable var store: SettingsStore
@@ -859,54 +860,34 @@ private struct WallposterPane: View {
     let session: MusicSessionManager
 
     var body: some View {
-        let s = store.settings
-        let p = s.wallposter
+        let track = session.current.map { PosterTrack($0, color: session.artworkColor) }
         PaneForm {
-            PaneHeader(pane: .wallposter, summary: "The album that's playing as a poster on your desktop. Bigger, it gains whitespace and more lines; smaller, it simplifies down to title, artist and artwork.",
-                       toggle: ("Show Wallposter", $store.settings.wallposter.window.enabled))
+            PaneHeader(pane: .wallposter, summary: "The album that's playing as a poster: a macOS widget for your desktop or Notification Center. Bigger, it gains whitespace and more lines; smaller, it simplifies down to title, artist and artwork.",
+                       toggle: ("Share the current song with Wallposter widgets", $store.settings.wallposterSharing))
             Section {
-                ScaledPreview(size: p.contentSize, fit: CGSize(width: 220, height: 240)) {
-                    PosterContent(session: session, poster: p, design: Typography(s, side: 0).design)
+                // Roughly the small, medium and large widgets.
+                HStack(alignment: .bottom, spacing: 14) {
+                    ForEach([CGSize(width: 120, height: 120), CGSize(width: 254, height: 120), CGSize(width: 254, height: 266)], id: \.height.self) { size in
+                        PosterView(track: track ?? .sample, artwork: session.artwork, style: PosterStyle())
+                            .frame(width: size.width, height: size.height)
+                            .containerShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    }
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             }
-            Section("Poster") {
-                Toggle("Artwork only", isOn: $store.settings.wallposter.artworkOnly)
-                    .help("Just the album cover: no frame, no text.")
-                if !p.artworkOnly {
-                    Picker("Background", selection: $store.settings.wallposter.background) {
-                        ForEach(PosterBackground.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    Toggle("Album name, when there's room", isOn: $store.settings.wallposter.showAlbum)
-                    Toggle("Length and source app, when there's room", isOn: $store.settings.wallposter.showDetails)
-                }
-                SliderRow(title: "Corner radius", value: $store.settings.wallposter.window.cornerRadius, range: WallposterSettings.cornerRange)
-                SliderRow(title: "Shadow", value: $store.settings.wallposter.shadow, range: 0...1, step: 0.05,
-                          format: { "\(Int(($0 * 100).rounded()))%" })
-            }
-            if !p.artworkOnly {
-                Section("Frame") {
-                    Toggle("Frame", isOn: $store.settings.wallposter.frame)
-                    if p.frame {
-                        ColorPicker("Frame color", selection: Binding(
-                            get: { Color(nsColor: NSColor(hex: p.frameHex) ?? .black) },
-                            set: { store.settings.wallposter.frameHex = NSColor($0).hexString }), supportsOpacity: false)
-                        SliderRow(title: "Thickness", value: $store.settings.wallposter.frameThickness, range: WallposterSettings.frameRange)
-                    }
-                }
-            }
             Section {
-                SliderRow(title: p.artworkOnly ? "Size" : "Width", value: $store.settings.wallposter.width, range: WallposterSettings.widthRange)
-                if !p.artworkOnly {
-                    SliderRow(title: "Height", value: $store.settings.wallposter.height, range: WallposterSettings.heightRange)
-                }
-                Button("Reset Size and Position") { store.settings.wallposter.resetLayout() }
+                Button("Refresh Widgets") { WidgetCenter.shared.reloadTimelines(ofKind: WallposterShare.kind) }
             } header: {
-                Text("Size")
+                Text("Adding a Wallposter")
             } footer: {
-                Note("Drag the poster to move it and its corner grip to resize it. It remembers its place on each display.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Note("Right-click the desktop, choose Edit Widgets, then Auralis. Add as many as you like, in any size; to change one's frame, background or typeface, right-click it and choose Edit “Wallposter”.")
+                    Note("macOS decides when widgets redraw, so a new song can take a moment to appear. While sharing is on, the song's title, artist, album, length, player name and one copy of its artwork are kept in Auralis's app group container for the widget; nothing leaves this Mac. Turning sharing off deletes them.")
+                }
             }
-            WindowBehaviorSection(window: $store.settings.wallposter.window)
         }
     }
 }

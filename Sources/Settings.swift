@@ -344,8 +344,9 @@ struct Settings: Codable, Equatable {
     var edgeLyrics = EdgeLyricsSettings()
     var unified = UnifiedPlayerSettings()
 
-    // Wallposter
-    var wallposter = WallposterSettings()
+    // Wallposter: the widgets' look is set per widget, in the widget itself.
+    /// Keep the current song in the app group container for the Wallposter widgets.
+    var wallposterSharing = true
 
     // Song notifications
     var notifyEnabled = false
@@ -441,20 +442,6 @@ final class SettingsStore {
 
     private func save() {
         if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: key) }
-    }
-}
-
-extension NSColor {
-    convenience init?(hex: String) {
-        let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
-        self.init(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                  blue: CGFloat(value & 0xFF) / 255, alpha: 1)
-    }
-
-    var hexString: String {
-        let c = usingColorSpace(.sRGB) ?? self
-        return String(format: "#%02X%02X%02X", Int(round(c.redComponent * 255)), Int(round(c.greenComponent * 255)), Int(round(c.blueComponent * 255)))
     }
 }
 

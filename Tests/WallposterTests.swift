@@ -2,104 +2,131 @@ import XCTest
 @testable import Auralis
 
 final class WallposterTests: XCTestCase {
-    func poster(_ width: Double, _ height: Double, _ edit: (inout WallposterSettings) -> Void = { _ in }) -> WallposterSettings {
-        var p = WallposterSettings()
-        p.width = width
-        p.height = height
-        edit(&p)
-        return p
+    func layout(_ width: CGFloat, _ height: CGFloat, _ edit: (inout PosterStyle) -> Void = { _ in }) -> WallposterLayout {
+        var style = PosterStyle()
+        edit(&style)
+        return WallposterLayout(size: CGSize(width: width, height: height), style: style)
     }
 
     func testLargePosterShowsEveryLineAndMoreWhitespace() {
-        let small = WallposterLayout(poster(200, 280)), large = WallposterLayout(poster(600, 840))
+        let small = layout(200, 280), large = layout(600, 840)
         XCTAssertEqual(large.lines, [.title, .artist, .album, .details])
         XCTAssertGreaterThan(large.padding, small.padding)
         XCTAssertGreaterThan(large.titleSize, small.titleSize)
     }
 
-    func testSmallPosterKeepsOnlyTitleAndArtist() {
-        XCTAssertEqual(WallposterLayout(poster(150, 210)).lines, [.title, .artist])
+    func testSmallWidgetKeepsOnlyTitleAndArtist() {
+        let l = layout(170, 170)
+        XCTAssertFalse(l.horizontal)
+        XCTAssertEqual(l.lines, [.title, .artist])
     }
 
-    func testShortPosterDropsTextRatherThanSquashingArtwork() {
-        let l = WallposterLayout(poster(400, 240))
-        XCTAssertEqual(l.lines, [])
-        XCTAssertGreaterThan(l.artSide, 0)
+    func testWideWidgetsSetTheTypeBesideTheArtwork() {
+        for (w, h) in [(364.0, 170.0), (760, 360)] {
+            let l = layout(w, h)
+            XCTAssertTrue(l.horizontal, "\(w)×\(h)")
+            XCTAssertEqual(l.lines.prefix(2), [.title, .artist])
+        }
+        XCTAssertEqual(layout(760, 360).lines, [.title, .artist, .album, .details])
+    }
+
+    func testShortPosterShrinksArtworkForTitleAndArtist() {
+        let l = layout(300, 240)
+        XCTAssertFalse(l.horizontal)
+        XCTAssertEqual(l.lines, [.title, .artist])
+        XCTAssertLessThan(l.artSide, 300 - (l.frame + l.padding) * 2)
+    }
+
+    func testTinyPosterIsArtworkAlone() {
+        XCTAssertEqual(layout(140, 140) { $0.frameThickness = 24 }.lines, [])
+        XCTAssertEqual(layout(160, 120).lines, [], "No 30-point column of type beside the artwork")
     }
 
     func testEverythingFitsInsideThePoster() {
-        for (w, h) in [(140.0, 160.0), (200, 280), (300, 420), (300, 600), (900, 1200), (900, 160)] {
+        for (w, h) in [(140.0, 140.0), (170, 170), (364, 170), (364, 382), (760, 382), (200, 280), (900, 1200), (900, 160)] {
             for frame in [true, false] {
-                let p = poster(w, h) { $0.frame = frame; $0.frameThickness = 40 }
-                let l = WallposterLayout(p)
-                let used = l.frame * 2 + l.padding * 2 + l.artSide + (l.lines.isEmpty ? 0 : l.gap + l.lines.map(l.height).reduce(0, +))
-                XCTAssertLessThanOrEqual(used, h + 0.5, "\(w)×\(h) frame \(frame)")
-                XCTAssertLessThanOrEqual(l.artSide, w - l.frame * 2 - l.padding * 2 + 0.5)
+                let l = layout(w, h) { $0.frame = frame; $0.frameThickness = 24 }
+                let inner = CGSize(width: w - (l.frame + l.padding) * 2, height: h - (l.frame + l.padding) * 2)
+                if l.horizontal {
+                    XCTAssertLessThanOrEqual(l.artSide, inner.height + 0.5)
+                    XCTAssertLessThanOrEqual(l.textHeight, inner.height + 0.5, "\(w)×\(h) frame \(frame)")
+                    XCTAssertLessThanOrEqual(l.artSide + l.gap, inner.width)
+                } else {
+                    let used = l.artSide + (l.lines.isEmpty ? 0 : l.gap + l.textHeight)
+                    XCTAssertLessThanOrEqual(used, inner.height + 0.5, "\(w)×\(h) frame \(frame)")
+                    XCTAssertLessThanOrEqual(l.artSide, inner.width + 0.5)
+                }
             }
         }
     }
 
     func testOptionalLinesCanBeTurnedOff() {
-        let l = WallposterLayout(poster(600, 840) { $0.showAlbum = false; $0.showDetails = false })
-        XCTAssertEqual(l.lines, [.title, .artist])
+        XCTAssertEqual(layout(600, 840) { $0.showAlbum = false; $0.showDetails = false }.lines, [.title, .artist])
     }
 
     func testFrameOffLeavesNoBand() {
-        XCTAssertEqual(WallposterLayout(poster(300, 420) { $0.frame = false }).frame, 0)
-        XCTAssertEqual(WallposterLayout(poster(300, 420) { $0.frameThickness = 16 }).frame, 16)
+        XCTAssertEqual(layout(364, 382) { $0.frame = false }.frame, 0)
+        XCTAssertEqual(layout(364, 382) { $0.frameThickness = 16 }.frame, 16)
     }
 
-    func testArtworkOnlyIsASquareCover() {
-        let p = poster(320, 500) { $0.artworkOnly = true }
-        let l = WallposterLayout(p)
-        XCTAssertEqual(p.contentSize, CGSize(width: 320, height: 320))
-        XCTAssertEqual(l.artSide, 320)
+    func testArtworkOnlyIsJustTheCover() {
+        let l = layout(364, 170) { $0.artworkOnly = true }
+        XCTAssertEqual(l.artSide, 170)
         XCTAssertEqual(l.frame, 0)
         XCTAssertEqual(l.lines, [])
     }
 
-    func testResizeClampsAndArtworkOnlyStaysSquare() {
-        let p = poster(300, 420)
-        XCTAssertEqual(p.resized(by: CGSize(width: 50, height: -30)).width, 350)
-        XCTAssertEqual(p.resized(by: CGSize(width: 50, height: -30)).height, 390)
-        XCTAssertEqual(p.resized(by: CGSize(width: -1000, height: 5000)).width, WallposterSettings.widthRange.lowerBound)
-        XCTAssertEqual(p.resized(by: CGSize(width: -1000, height: 5000)).height, WallposterSettings.heightRange.upperBound)
-        let square = poster(300, 420) { $0.artworkOnly = true }.resized(by: CGSize(width: 10, height: 40))
-        XCTAssertEqual(square.contentSize, CGSize(width: 340, height: 340))
+    func testInkContrastsWithBackground() {
+        XCTAssertTrue(PosterBackground.paper.color(artwork: nil).isLight)
+        XCTAssertFalse(PosterBackground.black.color(artwork: nil).isLight)
     }
 
-    func testSettingsPersistAndOlderSettingsGetDefaults() {
-        let defaults = UserDefaults(suiteName: "WallposterTests.\(UUID())")!
-        let store = SettingsStore(defaults: defaults)
-        XCTAssertFalse(store.settings.wallposter.window.enabled)
-        XCTAssertEqual(store.settings.wallposter.window.layer, .desktop)
-        store.settings.wallposter.window.enabled = true
-        store.settings.wallposter.frameHex = "#AA3300"
-        store.settings.wallposter.artworkOnly = true
-        store.settings.wallposter.window.clickThrough = true
-        store.settings.wallposter.window.placement = SavedPlacement(displayID: 3, left: 40, top: 60)
-        store.settings.wallposter.width = 512
-        let reloaded = SettingsStore(defaults: defaults).settings.wallposter
-        XCTAssertEqual(reloaded, store.settings.wallposter)
+    func testDetailsLine() {
+        XCTAssertEqual(PosterView.details(PosterTrack(duration: 222, source: "Music")), "3:42  ·  MUSIC")
+        XCTAssertEqual(PosterView.details(nil), "")
+    }
 
-        // Settings saved before Wallposter existed: no key at all.
-        let old = try! JSONSerialization.data(withJSONObject: ["miniLayout": "vinyl"])
+    // MARK: Sharing with the widget
+
+    func testShareRoundTripsAndKeepsOnlyCurrentArtwork() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WallposterTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let image = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { rect in NSColor.red.setFill(); rect.fill(); return true }
+        let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+
+        let first = WallposterShare.State(track: PosterTrack(title: "One", artist: "A"), artworkFile: "artwork-1.jpg")
+        try WallposterShare.write(first, artwork: { png }, to: dir)
+        XCTAssertEqual(WallposterShare.read(from: dir), first)
+        XCTAssertNotNil(WallposterShare.artwork(first, in: dir))
+
+        var calls = 0
+        let second = WallposterShare.State(track: PosterTrack(title: "Two"), artworkFile: "artwork-2.jpg")
+        try WallposterShare.write(second, artwork: { calls += 1; return png }, to: dir)
+        try WallposterShare.write(second, artwork: { calls += 1; return png }, to: dir)
+        XCTAssertEqual(calls, 1, "Artwork already there isn't re-encoded")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)), ["state.json", "artwork-2.jpg"])
+
+        XCTAssertTrue(WallposterShare.clear(dir))
+        XCTAssertNil(WallposterShare.read(from: dir))
+        XCTAssertFalse(WallposterShare.clear(dir))
+    }
+
+    func testTrackCarriesOnlyWhatThePosterPrints() {
+        var snapshot = PlaybackSnapshot(provider: .spotify, appName: "Spotify", trackID: "spotify:track:secret", title: "T", artist: "A",
+                                        album: "Al", isPlaying: true, duration: 200, elapsed: 10)
+        snapshot.link = URL(string: "https://open.spotify.com/track/secret")
+        let track = PosterTrack(snapshot, color: .red)
+        XCTAssertEqual(track, PosterTrack(title: "T", artist: "A", album: "Al", duration: 200, source: "Spotify", colorHex: "#FF0000"))
+        let json = String(data: try! JSONEncoder().encode(track), encoding: .utf8)!
+        XCTAssertFalse(json.contains("secret"))
+    }
+
+    func testSharingOnByDefaultAndOlderSettingsCarryOver() {
+        XCTAssertTrue(Settings().wallposterSharing)
+        // Settings saved by the earlier floating Wallposter: its key is ignored, the rest kept.
+        let old = try! JSONSerialization.data(withJSONObject: ["miniLayout": "vinyl", "wallposter": ["width": 300]])
         let decoded = Settings.decode(old)
         XCTAssertEqual(decoded.miniLayout, .vinyl)
-        XCTAssertEqual(decoded.wallposter, WallposterSettings())
-    }
-
-    func testResetLayoutRestoresSizeAndForgetsPosition() {
-        var p = poster(700, 900) { $0.window.placement = SavedPlacement(displayID: 1, left: 5, top: 5); $0.frame = false }
-        p.resetLayout()
-        XCTAssertNil(p.window.placement)
-        XCTAssertEqual(p.contentSize, WallposterSettings().contentSize)
-        XCTAssertFalse(p.frame, "Reset only touches size and position")
-    }
-
-    func testInkContrastsWithBackground() {
-        XCTAssertTrue(PosterBackground.paper.color(artwork: nil)!.isLight)
-        XCTAssertFalse(PosterBackground.black.color(artwork: nil)!.isLight)
-        XCTAssertNil(PosterBackground.glass.color(artwork: nil))
+        XCTAssertTrue(decoded.wallposterSharing)
     }
 }
