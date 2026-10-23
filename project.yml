@@ -15,7 +15,7 @@ targets:
   Auralis:
     type: application
     platform: macOS
-    sources: [Sources]
+    sources: [Sources, Resources]
     dependencies:
       - target: AuralisNowPlaying
         embed: false
@@ -42,6 +42,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.alemartinez.Auralis
+        ASSETCATALOG_COMPILER_APPICON_NAME: Aura
         ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
   AuralisNowPlaying:
