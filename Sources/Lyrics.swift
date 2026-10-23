@@ -4,11 +4,18 @@ import SwiftUI
 
 // MARK: - Model
 
-/// A word or syllable's start, from enhanced LRC. An empty range marks where the previous one ends.
+/// A timed word or syllable, from enhanced LRC.
 struct LyricWord: Equatable {
     var time: TimeInterval
     /// UTF-16 offsets into the line's text (what Core Text measures).
     var range: Range<Int>
+    /// When the voice leaves it, only when the lyrics say so (an end stamp right after it). Without one, all that's
+    /// known is that the next word starts later; the gap may be a rest, so a word is never treated as held on that.
+    var end: TimeInterval? = nil
+
+    func moved(by delta: TimeInterval) -> LyricWord {
+        LyricWord(time: max(0, time + delta), range: range, end: end.map { max(0, $0 + delta) })
+    }
 }
 
 struct LyricLine: Equatable {
@@ -18,7 +25,7 @@ struct LyricLine: Equatable {
     var words: [LyricWord] = []
 
     /// Real word or syllable timing, not just a stamp on the whole line.
-    var hasWordTiming: Bool { words.count >= 2 }
+    var hasWordTiming: Bool { words.count >= 2 || words.first?.end != nil }
 
     /// Lines switch slightly early so they read in time with the voice.
     static let lead: TimeInterval = 0.15
@@ -103,20 +110,21 @@ enum LRC {
             // Word stamps are absolute; a line repeated under several stamps reuses them relative to its first one.
             let valid = stamped.first.map { $0.time >= first - 1 && $0.time <= first + 60 } ?? false
             lines += times.map { time in
-                LyricLine(time: time, text: text, words: valid ? stamped.map { LyricWord(time: $0.time - first + time, range: $0.range) } : [])
+                LyricLine(time: time, text: text, words: valid ? stamped.map { $0.moved(by: time - first) } : [])
             }
         }
         // A positive offset shows lines earlier.
         return lines.map { line in
             var line = line
             line.time = max(0, line.time - offset)
-            line.words = line.words.map { LyricWord(time: max(0, $0.time - offset), range: $0.range) }
+            line.words = line.words.map { $0.moved(by: -offset) }
             return line
         }.sorted { $0.time < $1.time }
     }
 
     /// The text with word stamps removed, and each stamped piece's start and range in it. Text before the first stamp
-    /// has no time of its own, so it isn't a word. Times that run backward mean the stamps can't be trusted: none.
+    /// has no time of its own, so it isn't a word. A stamp followed by nothing but spaces ends the word before it.
+    /// Times that run backward mean the stamps can't be trusted: none.
     static func words(_ body: Substring) -> (text: String, words: [LyricWord]) {
         let pattern = try! NSRegularExpression(pattern: "<([0-9]+:[0-9]+(?:[.:][0-9]+)?)>")
         let source = String(body)
@@ -137,12 +145,19 @@ enum LRC {
         }
         flush(ns.length)
         let trimmed = full.trimmingCharacters(in: .whitespaces)
-        guard !words.isEmpty, zip(words, words.dropFirst()).allSatisfy({ $0.time <= $1.time }) else { return (trimmed, []) }
+        guard zip(words, words.dropFirst()).allSatisfy({ $0.time <= $1.time }) else { return (trimmed, []) }
+        let utf16 = Array(full.utf16)
+        words = words.reduce(into: []) { kept, word in
+            let blank = utf16[word.range].allSatisfy { $0 == 32 || $0 == 9 }
+            if blank, let last = kept.indices.last { kept[last].end = kept[last].end ?? word.time } else if !blank { kept.append(word) }
+        }
+        guard !words.isEmpty else { return (trimmed, []) }
         // Keep ranges pointing at the same characters once leading spaces are trimmed.
         let lead = full.utf16.count - full.drop { $0 == " " || $0 == "\t" }.utf16.count
         let length = trimmed.utf16.count
         return (trimmed, words.map { word in
-            LyricWord(time: word.time, range: min(max(word.range.lowerBound - lead, 0), length)..<min(max(word.range.upperBound - lead, 0), length))
+            LyricWord(time: word.time, range: min(max(word.range.lowerBound - lead, 0), length)..<min(max(word.range.upperBound - lead, 0), length),
+                      end: word.end)
         })
     }
 
@@ -326,8 +341,8 @@ enum DemoLyrics {
     static func lines(for snapshot: PlaybackSnapshot) -> [LyricLine] {
         let words = ["Demo lyrics for “\(snapshot.title ?? "Demo")”", "Every line here is generated", "So the timing can be tested",
                      "Without a real song playing", "", "Lines light up as they're sung", "And scroll to stay in view",
-                     "Pause, and they wait for you", "Skip, and they start again"]
-        // Word-timed, so the word sweep can be tried in demo mode too.
+                     "Pause, and they wait for you", "Skip, and they start again", "Ooooooh, a note held long"]
+        // Word-timed with end stamps, so the word sweep and held notes can be tried in demo mode too.
         return (0..<25).map { i in
             let text = words[i % words.count]
             let line = LyricLine(time: Double(i) * 8, text: text)
@@ -335,12 +350,18 @@ enum DemoLyrics {
         }
     }
 
-    /// `line` as enhanced LRC, a word every 0.45 s.
+    /// `line` as enhanced LRC with an end stamp after every word: 0.4 s a word, a short breath between, and 2.4 s for
+    /// a drawn-out vowel ("Ooooooh").
     static func enhanced(_ line: LyricLine) -> String {
         func stamp(_ t: TimeInterval) -> String { String(format: "%02d:%05.2f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60)) }
-        let words = line.text.split(separator: " ")
-        let timed = words.enumerated().map { "<\(stamp(line.time + Double($0) * 0.45))>\($1)" }.joined(separator: " ")
-        return "[\(stamp(line.time))]\(timed)" + (words.isEmpty ? "" : "<\(stamp(line.time + Double(words.count) * 0.45))>")
+        var t = line.time
+        let timed = line.text.split(separator: " ").map { word -> String in
+            let start = t
+            t += word.lowercased().contains("ooo") ? 2.4 : 0.4
+            defer { t += 0.05 }
+            return "<\(stamp(start))>\(word)<\(stamp(t))>"
+        }
+        return "[\(stamp(line.time))]" + timed.joined(separator: " ")
     }
 }
 

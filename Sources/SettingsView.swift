@@ -1068,6 +1068,7 @@ private struct LyricsPane: View {
                 }
                 .pickerStyle(.segmented)
                 if s.lyricsAnimation == .sweep {
+                    Toggle("Swell and glow on held notes", isOn: $store.settings.lyricsSustain)
                     Toggle("Also sweep lyrics timed by line (estimated pace)", isOn: $store.settings.lyricsEstimateSweep)
                 }
                 SliderRow(title: "Glow", value: $store.settings.lyricsGlow, range: 0...1, step: 0.05,
@@ -1089,6 +1090,7 @@ private struct LyricsPane: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Note("Sweep follows each word when the lyrics carry word or syllable times (enhanced LRC, mostly local .lrc files). Most lyrics, including LRCLIB's, are timed by line: those light a whole line at once, or sweep at an estimated pace that won't match the singer exactly. The Lyrics Window shows which timing the song has.")
+                    Note("A held note swells only when the lyrics give the word an end time (an end stamp right after it) and it's sung long. A gap before the next word could be a rest, so it never counts.")
                     if reduceMotion {
                         Note("Reduce Motion is on (System Settings › Accessibility › Display), so the line being sung is highlighted without animation.")
                     }
@@ -1186,19 +1188,21 @@ private struct LyricsPane: View {
     }
 }
 
-/// Made-up lines on a loop, drawn exactly as the Lyrics Window draws them: two timed by word, one only by line.
+/// Made-up lines on a loop, drawn exactly as the Lyrics Window draws them: three timed by word (one with a held
+/// note), one only by line.
 private struct LyricsPreview: View {
     let settings: Settings
     let artwork: NSColor?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date()
 
-    static let loop = 13.0
+    static let loop = 15.0
     static let lines = LRC.parse("""
     [00:00.60]<00:00.60>Words <00:01.00>light <00:01.35>up <00:01.60>as <00:01.85>they're <00:02.25>sung<00:03.30>
-    [00:04.20]<00:04.20>Fol<00:04.45>low<00:04.70>ing <00:05.00>the <00:05.25>voice, <00:05.90>left <00:06.30>to <00:06.55>right<00:07.60>
-    [00:08.60]This line is timed as a whole
-    [00:12.20]
+    [00:04.00]<00:04.00>Oooooh<00:06.30> <00:06.40>held <00:06.75>notes <00:07.10>swell<00:07.90>
+    [00:08.60]<00:08.60>Fol<00:08.85>low<00:09.10>ing <00:09.40>the <00:09.65>voice<00:10.20>
+    [00:11.00]This line is timed as a whole
+    [00:14.20]
     """)
 
     var body: some View {

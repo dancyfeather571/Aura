@@ -17,10 +17,12 @@ final class LyricsHighlightTests: XCTestCase {
         let chorus = lines[0]
         XCTAssertTrue(chorus.hasWordTiming)
         let ns = chorus.text as NSString
-        XCTAssertEqual(chorus.words.map { ns.substring(with: NSRange($0.range)) }, ["Chor", "us ", "with ", "words", ""])
-        for (time, expected) in zip(chorus.words.map(\.time), [19.8, 20.1, 20.4, 20.8, 21.8]) {
+        XCTAssertEqual(chorus.words.map { ns.substring(with: NSRange($0.range)) }, ["Chor", "us ", "with ", "words"])
+        for (time, expected) in zip(chorus.words.map(\.time), [19.8, 20.1, 20.4, 20.8]) {
             XCTAssertEqual(time, expected, accuracy: 0.0001, "the offset moves words too")
         }
+        XCTAssertEqual(chorus.words.last?.end ?? 0, 21.8, accuracy: 0.0001, "a closing stamp is the last word's end")
+        XCTAssertNil(chorus.words[0].end, "the next word's start isn't an end: there may be a rest")
         XCTAssertEqual((lines[1].text as NSString).substring(with: NSRange(lines[1].words[0].range)), "then ")
         XCTAssertFalse(lines[2].hasWordTiming, "stamps running backward aren't trusted")
         XCTAssertFalse(lines[3].hasWordTiming)
@@ -34,6 +36,28 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertEqual(leading.words.map(\.range), [0..<3, 3..<8], "ranges follow the trimmed text")
     }
 
+    func testEndStampsAfterWordsMarkWhereTheVoiceLeaves() {
+        let line = LRC.parse("[00:05.00]<00:05.00>Oooooh<00:07.40> <00:07.60>yeah<00:08.00>")[0]
+        XCTAssertEqual(line.text, "Oooooh yeah")
+        XCTAssertEqual(line.words.map(\.time), [5, 7.6])
+        XCTAssertEqual(line.words.map(\.end), [7.4, 8])
+        let single = LRC.parse("[00:01.00]<00:01.00>Hey<00:03.00>")[0]
+        XCTAssertTrue(single.hasWordTiming, "one word with a start and an end is real timing")
+        XCTAssertEqual(LRC.parse("[00:10.00][00:20.00]<00:10.00>Ooh<00:12.00>").map { $0.words[0].end }, [12, 22])
+    }
+
+    func testOnlyNotesTheLyricsSayAreLongAreHeld() {
+        let line = LRC.parse("[00:05.00]<00:05.00>Oooooh<00:07.40> <00:07.60>yeah<00:08.00> <00:08.10>and <00:09.80>on")[0]
+        let notes = LyricSweep.notes(line, next: 30)
+        XCTAssertEqual(notes.map(\.held), [true, false, false, false])
+        XCTAssertEqual(notes.map(\.end), [7.4, 8, 9.8, 9.8 + LyricSweep.lastWordHold])
+        XCTAssertFalse(notes[2].held, "1.7 s until the next word could be a rest, so it isn't a held note")
+        XCTAssertEqual(LyricSweep.notes(line, next: 10.5).last?.end, 10.5, "never past the next line")
+        XCTAssertTrue(LyricSweep.isHeld(1.0, letters: 3))
+        XCTAssertFalse(LyricSweep.isHeld(1.2, letters: 10), "a long word sung at an ordinary pace")
+        XCTAssertTrue(LyricLine(time: 0, text: "Line timed only").words.isEmpty, "line timing has no notes at all")
+    }
+
     func testDemoLyricsAreWordTimed() {
         let demo = PlaybackSnapshot(provider: .demo, appName: "Demo", title: "T", artist: nil, album: nil, isPlaying: true, duration: 200, elapsed: 0)
         let lines = DemoLyrics.lines(for: demo)
@@ -41,6 +65,8 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertTrue(lines[1].hasWordTiming)
         XCTAssertEqual(lines[1].text, "Every line here is generated")
         XCTAssertEqual(lines[1].words.first?.time ?? 0, 8, accuracy: 0.001)
+        let held = lines.first { $0.text.hasPrefix("Ooo") }!
+        XCTAssertTrue(LyricSweep.notes(held, next: nil)[0].held, "demo mode has a held note to try")
     }
 
     func testPlaybackSpeedScalesPositionAndLineWakeups() {
@@ -61,24 +87,8 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertEqual(k.times, [0, 2, 3])
         XCTAssertEqual(k.values[0], [0, 100, 100])
         XCTAssertEqual(k.values[1], [0, 0, 50])
-        XCTAssertEqual(LyricSweep.value(k.times, k.values[0], at: 1), 50)
-        XCTAssertEqual(LyricSweep.value(k.times, k.values[1], at: 1), 0, "the second row waits for the first")
-        XCTAssertEqual(LyricSweep.value(k.times, k.values[1], at: 2.5), 25)
-        XCTAssertEqual(LyricSweep.value(k.times, k.values[1], at: -5), 0)
-        XCTAssertEqual(LyricSweep.value(k.times, k.values[1], at: 99), 50)
         let backward = LyricSweep.keyframes([(0, 0), (1, 80), (2, 40)], rows: [(0, 100)])
         XCTAssertEqual(backward.values[0], [0, 80, 80], "never runs backward")
-    }
-
-    func testWordPathFollowsTheWordsAndHoldsTheLastOneBriefly() {
-        let line = LRC.parse("[00:10.00]<00:10.00>one <00:11.00>two")[0]
-        let layout = LyricTextLayout(text: line.text, font: look.font, width: 1000, centered: false)
-        let path = LyricSweep.words(line, next: 30, layout: layout)
-        XCTAssertEqual(path.map(\.time), [10, 11, 11, 11 + LyricSweep.lastWordHold])
-        XCTAssertEqual(path[0].offset, 0)
-        XCTAssertEqual(path[1].offset, path[2].offset, "one word ends where the next starts")
-        XCTAssertEqual(path[3].offset, layout.length, accuracy: 0.5)
-        XCTAssertEqual(LyricSweep.words(line, next: 11.5, layout: layout).last?.time, 11.5, "never past the next line")
     }
 
     func testEstimatedSweepNeverRunsIntoTheNextLine() {
@@ -127,43 +137,68 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertNil(LyricsState.plain("x", source: "y").timing)
     }
 
-    /// The real view: a paused, half-sung line holds its sweep partway; playing adds one animation per row, at the
-    /// playback speed; leaving the line fades it out.
-    func testLineViewFreezesWhenPausedAndAnimatesWhilePlaying() throws {
-        let line = LRC.parse("[00:10.00]<00:10.00>Every <00:10.50>word <00:11.00>lights <00:11.50>up<00:12.00>")[0]
+    private func lineView(_ line: LyricLine, look: LyricLook, playback: PlaybackSnapshot) -> (LyricLineLayerView, lit: CALayer, stage: CALayer) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
         let view = LyricLineLayerView(frame: NSRect(x: 0, y: 0, width: 400, height: 40))
         window.contentView = view
-        let at = Date()
-        var paused = PlaybackSnapshot(provider: .demo, appName: "D", title: "T", artist: nil, album: nil, isPlaying: false,
-                                      duration: 100, elapsed: 11 - LyricLine.lead, elapsedAt: at)
-        view.update(line: line, next: 20, look: look, playback: paused)
-        let lit = try XCTUnwrap(view.layer?.sublayers?.first?.sublayers?.last)
-        let masks = try XCTUnwrap(lit.sublayers?.compactMap(\.mask))
-        XCTAssertEqual(masks.count, 1, "one row, one mask")
-        XCTAssertNil(masks[0].animation(forKey: "sweep"), "paused: no animation")
-        let half = masks[0].position.x
-        paused.elapsed = 12
-        view.update(line: line, next: 20, look: look, playback: paused)
-        XCTAssertGreaterThan(masks[0].position.x, half, "seeking forward moves the frozen highlight")
+        view.update(line: line, next: 20, look: look, playback: playback)
+        let lit = view.layer!.sublayers![0].sublayers![1]
+        return (view, lit, lit.sublayers![0])
+    }
 
-        var playing = paused
-        playing.isPlaying = true
-        playing.rate = 1.5
-        playing.elapsed = 10.2
-        playing.elapsedAt = Date()
-        view.update(line: line, next: 20, look: look, playback: playing)
-        let animation = try XCTUnwrap(masks[0].animation(forKey: "sweep") as? CAKeyframeAnimation)
-        XCTAssertEqual(animation.speed, 1.5)
-        XCTAssertEqual(animation.timeOffset, 0, "an offset would wrap the sweep and leave it stuck partway when it ends")
-        let started = masks[0].convertTime(CACurrentMediaTime(), from: nil) - animation.beginTime
-        XCTAssertEqual(started * 1.5, 10.2 + LyricLine.lead - 10, accuracy: 0.05, "began as far back as the line has played")
+    private func snapshot(at position: TimeInterval, playing: Bool, rate: Double = 1) -> PlaybackSnapshot {
+        PlaybackSnapshot(provider: .demo, appName: "D", title: "T", artist: nil, album: nil, isPlaying: playing,
+                         duration: 100, elapsed: position - LyricLine.lead, elapsedAt: Date(), rate: rate)
+    }
+
+    /// The real view: every word's sweep sits on the stage clock at the song time it's sung; the clock stands still
+    /// while paused, jumps on a seek, runs at the playback speed, and a finished line fades and gives back its layers.
+    func testWordsRunOnAPlaybackClock() throws {
+        let line = LRC.parse("[00:10.00]<00:10.00>Every <00:10.50>word <00:11.00>Ooooooh<00:13.50>")[0]
+        let (view, lit, stage) = lineView(line, look: look, playback: snapshot(at: 11, playing: false))
+        let words = try XCTUnwrap(stage.sublayers)
+        XCTAssertEqual(words.count, 3, "one layer per word")
+        let sweeps = words.compactMap { $0.sublayers?.last?.mask?.animation(forKey: "sweep") }
+        XCTAssertEqual(sweeps.map(\.beginTime), [10, 10.5, 11], "placed at song time")
+        XCTAssertEqual(sweeps.map(\.duration), [0.5, 0.5, 2.5])
+        XCTAssertNil(words[0].animation(forKey: "hold"))
+        XCTAssertNotNil(words[2].animation(forKey: "hold"), "the long vowel with an end stamp is a held note")
+        XCTAssertEqual(stage.speed, 0, "paused")
+        XCTAssertEqual(stage.timeOffset, 11, accuracy: 0.01)
+
+        view.update(line: line, next: 20, look: look, playback: snapshot(at: 12.5, playing: false))
+        XCTAssertEqual(stage.timeOffset, 12.5, accuracy: 0.01, "a seek while paused moves the clock")
+        view.update(line: line, next: 20, look: look, playback: snapshot(at: 12.5, playing: true, rate: 1.5))
+        XCTAssertEqual(stage.speed, 1.5)
+        XCTAssertEqual(stage.convertTime(CACurrentMediaTime(), from: nil), 12.5, accuracy: 0.05, "local time is the song position")
 
         view.update(line: line, next: 20, look: look, playback: nil)
         XCTAssertEqual(lit.opacity, 0, "a finished line goes back to dim")
         CATransaction.flush()
         RunLoop.main.run(until: Date() + 0.7)
-        XCTAssertEqual(lit.sublayers?.count ?? 0, 0, "and gives back its bright images once faded")
+        XCTAssertEqual(stage.sublayers?.count ?? 0, 0, "and gives back its layers once faded")
+    }
+
+    func testHeldNotesNeedTheSettingAndMotion() throws {
+        let line = LRC.parse("[00:10.00]<00:10.00>Ooooooh<00:13.00>")[0]
+        var s = Settings()
+        s.lyricsSustain = false
+        XCTAssertNil(lineView(line, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 11, playing: true))
+            .stage.sublayers?.first?.animation(forKey: "hold"))
+        let still = lineView(line, look: LyricLook(Settings(), artwork: nil, reduceMotion: true), playback: snapshot(at: 11, playing: true))
+        XCTAssertNil(still.stage.sublayers?.first?.sublayers?.last?.mask, "Reduce Motion: the whole line lit, nothing moving")
+        XCTAssertNil(still.stage.sublayers?.first?.animation(forKey: "hold"))
+    }
+
+    func testLineTimedLyricsNeverGetWordEffects() throws {
+        var s = Settings()
+        s.lyricsEstimateSweep = true
+        let line = LyricLine(time: 10, text: "Only the line is timed")
+        let (_, _, stage) = lineView(line, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 11, playing: true))
+        let rows = try XCTUnwrap(stage.sublayers)
+        XCTAssertEqual(rows.count, 1, "one row layer, not per-word layers")
+        XCTAssertEqual(rows[0].mask?.animation(forKey: "sweep")?.beginTime, 10, "the estimated sweep, on the same clock")
+        XCTAssertNil(rows[0].animation(forKey: "hold"))
     }
 }
 
@@ -187,10 +222,13 @@ final class LyricsHighlightRenderTests: XCTestCase {
             frames.append(compose(view))
         }
         let words = LRC.parse("[00:10.00]<00:10.00>Every <00:10.40>word <00:10.80>lights <00:11.30>up <00:11.60>as <00:11.90>it's <00:12.20>sung, <00:12.80>row <00:13.10>by <00:13.40>row<00:14.20>")[0]
-        for t in [10.0, 10.6, 11.4, 12.5, 13.6, 14.3] { frame(words, next: 16, at: t) }
+        for t in [10.0, 10.6, 11.4, 12.5, 14.3] { frame(words, next: 16, at: t) }
+        let held = LRC.parse("[00:20.00]<00:20.00>Ooooooh<00:22.40> <00:22.50>hold <00:22.90>it<00:23.30>")[0]
+        for t in [20.4, 21.3, 22.3, 22.6, 23.2] { frame(held, next: 26, at: t) }
         settings.lyricsGlow = 1
         settings.lyricsColor = .artwork
         frame(words, next: 16, at: 11.4)
+        frame(held, next: 26, at: 21.8)
         settings = Settings()
         settings.lyricsEstimateSweep = true
         settings.lyricsAlignment = .center
@@ -208,9 +246,10 @@ final class LyricsHighlightRenderTests: XCTestCase {
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent("lyrics-frames.png"))
     }
 
+    /// The whole layer tree at its presentation values (animations evaluated at the paused clock), with masks.
     private func compose(_ view: LyricLineLayerView) -> CGImage {
-        let content = view.layer!.sublayers![0]
-        let base = content.sublayers![0], lit = content.sublayers![1]
+        CATransaction.flush()
+        let content = view.layer!.sublayers![0], lit = content.sublayers![1]
         let size = lit.bounds.size, scale: CGFloat = 2
         func context() -> CGContext {
             let c = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
@@ -218,37 +257,41 @@ final class LyricsHighlightRenderTests: XCTestCase {
             c.scaleBy(x: scale, y: scale)
             return c
         }
-        let litContext = context()
-        for row in lit.sublayers ?? [] {
-            let rowContext = context()
-            rowContext.translateBy(x: row.frame.minX, y: row.frame.minY)
-            for layer in row.sublayers ?? [] {
-                guard let image = layer.contents.map({ $0 as! CGImage }) else { continue }
-                rowContext.setAlpha(CGFloat(layer.opacity))
-                rowContext.draw(image, in: row.bounds)
+        /// Draws `layer` in its superlayer's coordinates.
+        func render(_ model: CALayer, in c: CGContext) {
+            let layer = model.presentation() ?? model
+            c.saveGState()
+            c.translateBy(x: layer.position.x, y: layer.position.y)
+            c.concatenate(CATransform3DGetAffineTransform(layer.transform))
+            c.translateBy(x: -layer.bounds.width * layer.anchorPoint.x, y: -layer.bounds.height * layer.anchorPoint.y)
+            c.setAlpha(CGFloat(layer.opacity))
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            if let gradient = model as? CAGradientLayer {
+                gradient.presentation()?.render(in: c) ?? gradient.render(in: c)
+            } else if let image = layer.contents.map({ $0 as! CGImage }) {
+                c.draw(image, in: layer.bounds)
             }
-            if let mask = row.mask {
+            model.sublayers?.forEach { render($0, in: c) }
+            if let mask = model.mask {
                 // Blend modes only apply where something is drawn, so the mask goes through an image covering everything.
-                let maskContext = context()
-                maskContext.translateBy(x: row.frame.minX + mask.frame.minX, y: row.frame.minY + mask.frame.minY)
-                mask.render(in: maskContext)
-                rowContext.setAlpha(1)
-                rowContext.translateBy(x: -row.frame.minX, y: -row.frame.minY)
-                rowContext.setBlendMode(.destinationIn)
-                rowContext.draw(maskContext.makeImage()!, in: CGRect(origin: .zero, size: size))
+                let m = context()
+                m.concatenate(c.ctm.concatenating(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)).concatenating(.identity))
+                render(mask, in: m)
+                c.saveGState()
+                c.concatenate(c.ctm.inverted())
+                c.scaleBy(x: scale, y: scale)
+                c.setBlendMode(.destinationIn)
+                c.draw(m.makeImage()!, in: CGRect(origin: .zero, size: size))
+                c.restoreGState()
             }
-            litContext.draw(rowContext.makeImage()!, in: CGRect(origin: .zero, size: size))
+            c.endTransparencyLayer()
+            c.restoreGState()
         }
         let out = context()
         out.setFillColor(NSColor(white: 0.12, alpha: 1).cgColor)
         out.fill(CGRect(origin: .zero, size: size))
-        out.saveGState()
-        out.translateBy(x: base.frame.minX - lit.frame.minX, y: base.frame.minY - lit.frame.minY)
-        out.setAlpha(CGFloat(base.opacity))
-        out.draw(base.contents as! CGImage, in: base.bounds)
-        out.restoreGState()
-        out.setAlpha(CGFloat(lit.opacity))
-        out.draw(litContext.makeImage()!, in: CGRect(origin: .zero, size: size))
+        out.translateBy(x: -lit.frame.minX, y: -lit.frame.minY)
+        content.sublayers?.forEach { render($0, in: out) }
         return out.makeImage()!
     }
 }

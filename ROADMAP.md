@@ -92,10 +92,16 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   the user opts in, and the window labels "word timing" or "line timing" so nothing is passed off as following the
   voice. `LyricLineLayerView` draws each line once (Core Text into layer contents); the sung line gets per-row bright
   and blurred-glow images revealed by gradient masks whose `position.x` is a `CAKeyframeAnimation` built by
-  `LyricSweep.keyframes`, so the window server plays the sweep. Pauses freeze it, and seeks, speed changes
-  (`PlaybackSnapshot.rate`, reported by Now Playing) and drift over 0.12 s restart it. Animations are anchored with a
-  past `beginTime`, never `timeOffset`, which wraps and leaves the sweep stuck partway when it ends. Reduce Motion
-  shows a static highlight with no scaling. The settings preview uses the same view with made-up timing.
+  `LyricSweep.keyframes`, so the window server plays the sweep. Word-timed lines get a layer per word instead, so a
+  held note can swell without the line underneath showing through. Every animation sits on a per-line "stage" layer
+  whose local time is the song position (`beginTime` now, `timeOffset` = position, `speed` = rate, 0 when paused):
+  animations are built once at song timestamps and a pause, seek, speed change or drift over 0.12 s only moves the
+  clock. (On an animation itself `timeOffset` wraps and leaves it stuck partway; on the clock layer it doesn't.)
+  Reduce Motion shows a static highlight with no scaling. The settings preview uses the same view with made-up timing.
+- **Held notes.** A word swells, lifts, glows and pulses only when the lyrics give it an end time (an LRC end stamp
+  right after it; TTML has begin and end per syllable) and it lasts at least 0.9 s and 0.15 s a letter. The next
+  word's start isn't used as an end: in 7 syllable-timed Apple Music songs cached on the dev Mac, 3% of syllable
+  boundaries had a rest of 0.15-1.55 s, which would read as held notes.
 - **Song notifications.** In-app banners or the notch, not macOS notifications (those would need the Notification
   permission and can't show the notch style). `NotificationTrigger` compares songs by normalized title only, so source
   switches and metadata refreshes don't repeat; the same song isn't announced twice within 10 s, a stop under 2 s isn't

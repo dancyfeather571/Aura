@@ -259,6 +259,8 @@ struct Settings: Codable, Equatable {
     /// 0 = no glow.
     var lyricsGlow = 0.5
     var lyricsScale = true
+    /// Held notes swell, glow and pulse while sung (needs lyrics with word end times).
+    var lyricsSustain = true
     var lyricsColor = LyricColor.automatic
     var lyricsHex = "#FFD60A"
     var lyricsWeight = LyricWeight.bold

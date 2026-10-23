@@ -24,6 +24,8 @@ struct LyricLook: Equatable {
     var animation: LyricAnimation
     /// Sweep line-timed lyrics too, paced by an estimate rather than the voice.
     var estimate: Bool
+    /// Held notes swell, glow and pulse (word timing with end times only).
+    var sustain: Bool
 
     init(_ s: Settings, artwork: NSColor?, reduceMotion: Bool) {
         size = s.lyricsFontSize
@@ -40,6 +42,7 @@ struct LyricLook: Equatable {
         scale = s.lyricsScale && !reduceMotion
         animation = reduceMotion ? .still : s.lyricsAnimation
         estimate = s.lyricsEstimateSweep
+        sustain = s.lyricsSustain && !reduceMotion
     }
 
     var font: NSFont {
@@ -118,16 +121,23 @@ enum LyricSweep {
     /// Last words without an end stamp hold at most this long, so a gap before the next line isn't one slow word.
     static let lastWordHold: TimeInterval = 1.5
 
-    /// Word timing: each word fills from its start to the next word's start.
-    static func words(_ line: LyricLine, next: TimeInterval?, layout: LyricTextLayout) -> [Point] {
-        let words = line.words
-        return words.indices.flatMap { i -> [Point] in
+    /// Each word's fill, from its start to its end. An end comes from the lyrics (the word's end stamp), else the next
+    /// word's start; the last word without one holds briefly, never past the next line.
+    static func notes(_ line: LyricLine, next: TimeInterval?) -> [LyricNote] {
+        let words = line.words, text = Array(line.text.utf16)
+        return words.indices.map { i in
             let word = words[i]
-            var end = i + 1 < words.count ? words[i + 1].time : word.time + lastWordHold
-            if i + 1 == words.count, let next { end = min(end, max(word.time, next)) }
-            return [(word.time, layout.offset(word.range.lowerBound)), (end, layout.offset(word.range.upperBound))]
+            var end = word.end ?? (i + 1 < words.count ? words[i + 1].time : word.time + lastWordHold)
+            if let next, word.end == nil { end = min(end, max(word.time, next)) }
+            let letters = text[min(word.range.lowerBound, text.count)..<min(word.range.upperBound, text.count)].filter { $0 != 32 && $0 != 9 }.count
+            return LyricNote(range: word.range, start: word.time, end: max(end, word.time),
+                             held: word.end.map { isHeld($0 - word.time, letters: letters) } ?? false)
         }
     }
+
+    /// A note sung longer than its letters need: at least 0.9 s, and 0.15 s a letter for longer words.
+    // ponytail: a fixed threshold; Apple-style TTML ends (median syllable ~0.2 s, held ones 1-4 s) fit it well.
+    static func isHeld(_ duration: TimeInterval, letters: Int) -> Bool { duration >= max(0.9, Double(letters) * 0.15) }
 
     /// Line timing only: an even sweep at a typical singing pace, never past the next line. An estimate, labeled as one.
     // ponytail: ~13 characters a second is a guess at sung pace; real word stamps replace it whenever a file has them.
@@ -156,14 +166,14 @@ enum LyricSweep {
         let values = rows.map { row in points.map { min(max($0.offset - row.start, 0), row.width) } }
         return (points.map(\.time), values)
     }
+}
 
-    static func value(_ times: [TimeInterval], _ values: [CGFloat], at time: TimeInterval) -> CGFloat {
-        guard let first = times.first, let last = times.last, time > first else { return values.first ?? 0 }
-        guard time < last else { return values.last ?? 0 }
-        let i = times.lastIndex { $0 <= time }!
-        let span = times[i + 1] - times[i]
-        return span > 0 ? values[i] + (values[i + 1] - values[i]) * CGFloat((time - times[i]) / span) : values[i + 1]
-    }
+/// One word's highlight: where it sits in the text, when it's sung, and whether it's a held note.
+struct LyricNote: Equatable {
+    var range: Range<Int>
+    var start: TimeInterval
+    var end: TimeInterval
+    var held: Bool
 }
 
 // MARK: - View
@@ -191,9 +201,10 @@ struct LyricLineView: NSViewRepresentable, Equatable {
     }
 }
 
+
 final class LyricLineLayerView: NSView {
-    /// One row of the sung highlight: glow under bright text, revealed by its own moving gradient mask. Each row has
-    /// its own images so a row's glow is never clipped by, or shown through, another row's mask.
+    /// One row of the sung highlight, for lines without word timing: glow under bright text, revealed by its own
+    /// gradient mask so a row's glow is never clipped by, or shown through, another row's mask.
     private struct LitRow {
         let layer = CALayer()
         let glow = CALayer()
@@ -201,13 +212,32 @@ final class LyricLineLayerView: NSView {
         let mask = CAGradientLayer()
     }
 
+    /// One word of a word-timed line: its own dimmed and bright copies, so a held note can swell without the line
+    /// underneath showing through.
+    private struct LitWord {
+        let layer = CALayer()
+        let dim = CALayer()
+        /// Glow, fill and a held note's extra glow, revealed by `mask`.
+        let bright = CALayer()
+        let glow = CALayer()
+        let fill = CALayer()
+        let boost = CALayer()
+        let pulse = CALayer()
+        let mask = CAGradientLayer()
+    }
+
     /// Holds everything, scaled up a little while the line is sung.
     private let content = CALayer()
     /// The line at rest, dimmed.
     private let base = CALayer()
-    /// The sung part, one `LitRow` per row of text.
+    /// The sung part. Fades in and out as the line starts and ends.
     private let lit = CALayer()
+    /// The playback clock: its local time is the song position, so every highlight animation is placed at the
+    /// song time it happens and nothing is recomputed per update. Pausing sets its speed to 0; seeking moves its
+    /// offset; playback speed is its speed.
+    private let stage = CALayer()
     private var rows: [LitRow] = []
+    private var words: [LitWord] = []
 
     private var line = LyricLine(time: 0, text: "")
     private var next: TimeInterval?
@@ -216,13 +246,11 @@ final class LyricLineLayerView: NSView {
 
     private var textLayout: LyricTextLayout?
     private var drawn: (key: String, lit: Bool)?
-    /// The sweep keyframes for the current line and size, and the playback they were last started from.
-    private var keyframes: (times: [TimeInterval], values: [[CGFloat]])?
     private var synced: (media: CFTimeInterval, position: TimeInterval, rate: Double, playing: Bool)?
 
     static let dimmed: Float = 0.32
     private static let context = CIContext()
-    private static let still: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    private static let still: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
 
     static func shown(_ line: LyricLine) -> String { line.text.isEmpty ? "♪" : line.text }
 
@@ -233,10 +261,11 @@ final class LyricLineLayerView: NSView {
         layer?.masksToBounds = false
         content.addSublayer(base)
         content.addSublayer(lit)
+        lit.addSublayer(stage)
         layer?.addSublayer(content)
         base.opacity = Self.dimmed
         lit.opacity = 0
-        for layer in [content, base, lit] { layer.actions = Self.still }
+        for layer in [content, base, lit, stage] { layer.actions = Self.still }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -244,7 +273,6 @@ final class LyricLineLayerView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func update(line: LyricLine, next: TimeInterval?, look: LyricLook, playback: PlaybackSnapshot?) {
-        if line != self.line || next != self.next || look != self.look { keyframes = nil; synced = nil }
         self.line = line
         self.next = next
         self.look = look
@@ -271,73 +299,75 @@ final class LyricLineLayerView: NSView {
 
     /// Room around the text for the glow.
     private var pad: CGFloat { ceil((look?.size ?? 17) * 0.7) }
+    /// The soft leading edge of the highlight.
+    private var edge: CGFloat { ceil((look?.size ?? 17) * 0.8) }
+
+    /// Word by word (and held notes) when the line has word timing and the style is Sweep; otherwise by row.
+    private var byWord: Bool {
+        look?.animation == .sweep && line.hasWordTiming && !line.text.isEmpty
+    }
 
     private func refresh() {
         guard let look, bounds.width > 0 else { return }
-        let layout = LyricTextLayout.cached(Self.shown(line), look: look, width: bounds.width)
-        if layout !== textLayout { textLayout = layout; keyframes = nil; synced = nil }
+        textLayout = LyricTextLayout.cached(Self.shown(line), look: look, width: bounds.width)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         content.anchorPoint = CGPoint(x: look.centered ? 0.5 : 0, y: 0.5)
         content.frame = bounds
-        base.frame = CGRect(origin: .zero, size: layout.size)
-        lit.frame = CGRect(x: -pad, y: -pad, width: bounds.width + pad * 2, height: layout.size.height + pad * 2)
+        base.frame = CGRect(origin: .zero, size: textLayout!.size)
+        lit.frame = CGRect(x: -pad, y: -pad, width: bounds.width + pad * 2, height: textLayout!.size.height + pad * 2)
+        stage.frame = lit.bounds
         draw(lit: playback != nil || drawn?.lit == true)
         CATransaction.commit()
-        animate()
+        if let playback { activate(playback) } else { deactivate() }
     }
 
-    /// Renders the line's images, only when what they show changed. The bright and glow images wait until the line
-    /// is first sung.
+    // MARK: Drawing
+
+    /// Renders the line's images and builds its highlight, only when what they show changed. The bright layers wait
+    /// until the line is first sung, and are given back once it fades out.
     private func draw(lit wantLit: Bool) {
         guard let look, let layout = textLayout else { return }
-        let key = "\(Self.shown(line))|\(layout.size)|\(look)|\(effectiveAppearance.name.rawValue)|\(window?.backingScaleFactor ?? 2)"
+        let key = "\(line)|\(next ?? -1)|\(layout.size)|\(look)|\(effectiveAppearance.name.rawValue)|\(window?.backingScaleFactor ?? 2)"
         if drawn?.key == key && (drawn?.lit == true || !wantLit) { return }
         let scale = window?.backingScaleFactor ?? 2
         var label = NSColor.labelColor.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance { label = NSColor.labelColor.withAlphaComponent(1).cgColor }
         base.contents = image(layout, rows: layout.rows.indices, margin: 0, color: label, scale: scale)
         base.contentsScale = scale
+        release()
         if wantLit {
-            rows.forEach { $0.layer.removeFromSuperlayer() }
-            rows = layout.rows.indices.map { i in
-                let row = LitRow()
-                for layer in [row.layer, row.glow, row.fill, row.mask] { layer.actions = Self.still }
-                // Row i's band, plus the glow's room above and below.
-                row.layer.frame = CGRect(x: 0, y: layout.size.height - CGFloat(i + 1) * layout.rowHeight, width: lit.bounds.width,
-                                         height: layout.rowHeight + pad * 2)
-                let bright = image(layout, rows: i..<i + 1, margin: pad, color: look.color?.cgColor ?? label, scale: scale)
-                row.fill.contents = bright
-                row.glow.contents = look.glow > 0 ? bright.flatMap { blurred($0, radius: look.size * 0.32 * scale) } : nil
-                row.glow.opacity = Float(min(1, look.glow * 1.25))
-                for layer in [row.glow, row.fill] {
-                    layer.frame = row.layer.bounds
-                    layer.contentsScale = scale
-                    row.layer.addSublayer(layer)
-                }
-                lit.addSublayer(row.layer)
-                return row
-            }
-            keyframes = nil
+            let bright = look.color?.cgColor ?? label
+            if byWord { buildWords(layout, dim: label, bright: bright, scale: scale) } else { buildRows(layout, bright: bright, scale: scale) }
             synced = nil
         }
         drawn = (key, wantLit)
     }
 
-    /// `rows` of the line in `color`, with `margin` around them: the whole line for the dimmed base, one row with room
-    /// for its glow for a lit row.
-    private func image(_ layout: LyricTextLayout, rows: Range<Int>, margin pad: CGFloat, color: CGColor, scale: CGFloat) -> CGImage? {
+    private func release() {
+        stage.sublayers?.forEach { $0.removeFromSuperlayer() }
+        rows = []
+        words = []
+    }
+
+    /// `rows` of the line in `color`, with `margin` around them, optionally only the stretch `clip` of a single row
+    /// (one word), drawn at the image's left margin.
+    private func image(_ layout: LyricTextLayout, rows: Range<Int>, margin pad: CGFloat, color: CGColor, scale: CGFloat,
+                       clip: ClosedRange<CGFloat>? = nil) -> CGImage? {
         let height = CGFloat(rows.count) * layout.rowHeight
-        let size = CGSize(width: layout.size.width + pad * 2, height: height + pad * 2)
+        let width = clip.map { $0.upperBound - $0.lowerBound } ?? layout.size.width
+        let size = CGSize(width: width + pad * 2, height: height + pad * 2)
         guard let context = CGContext(data: nil, width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),
                                       bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.scaleBy(x: scale, y: scale)
         context.setFillColor(color)
+        if clip != nil { context.clip(to: CGRect(x: pad, y: 0, width: width, height: size.height)) }
         for i in rows {
             let row = layout.rows[i]
             // Core Text draws from the baseline, y up; rows run down from the top.
-            context.textPosition = CGPoint(x: pad + row.x, y: pad + height - CGFloat(i - rows.lowerBound) * layout.rowHeight - layout.ascent)
+            let x = clip.map { pad - $0.lowerBound } ?? pad + row.x
+            context.textPosition = CGPoint(x: x, y: pad + height - CGFloat(i - rows.lowerBound) * layout.rowHeight - layout.ascent)
             CTLineDraw(row.line, context)
         }
         return context.makeImage()
@@ -349,84 +379,201 @@ final class LyricLineLayerView: NSView {
         return Self.context.createCGImage(output, from: input.extent)
     }
 
-    // MARK: Highlight
+    private func glowImage(_ image: CGImage?, scale: CGFloat) -> CGImage? {
+        guard let look, look.glow > 0 else { return nil }
+        return image.flatMap { blurred($0, radius: look.size * 0.32 * scale) }
+    }
 
-    private func animate() {
-        guard let look, let layout = textLayout else { return }
-        guard let playback else {
-            // Leaving: the highlight fades back into the dimmed line, and the line settles to its normal size.
-            setLit(0, scale: 1, animated: look.animation != .still)
-            synced = nil
-            return
+    /// A horizontal gradient: opaque for `width` plus the glow's room, then fading to clear across `edge`.
+    private func gradient(_ mask: CAGradientLayer, width: CGFloat, height: CGFloat) {
+        mask.actions = Self.still
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        let total = width + pad * 2 + edge
+        mask.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        mask.locations = [0, NSNumber(value: Double((width + pad * 2) / total)), 1]
+        mask.frame = CGRect(x: 0, y: 0, width: total, height: height)
+    }
+
+    /// The mask's center when the highlight has reached `reach` (0...width) into text starting at `x`. The soft edge
+    /// starts just before the text and ends past it, so the first and last letters light fully, glow included.
+    private func maskX(_ reach: CGFloat, x: CGFloat, width: CGFloat) -> CGFloat {
+        let share = width > 0 ? reach / width : 0
+        let lead = pad + x - edge + share * (width + pad + edge)
+        return lead - (width + pad * 2) + (width + pad * 2 + edge) / 2
+    }
+
+    /// An animation placed on the stage clock at song time `start`.
+    private func timed<A: CAAnimation>(_ animation: A, at start: TimeInterval, duration: TimeInterval) -> A {
+        animation.beginTime = max(start, 0.0001) // 0 would mean "now"
+        animation.duration = max(duration, 0.01)
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        return animation
+    }
+
+    // MARK: By row
+
+    private func buildRows(_ layout: LyricTextLayout, bright: CGColor, scale: CGFloat) {
+        guard let look else { return }
+        let sweeps = look.animation == .sweep && look.estimate && !line.text.isEmpty
+        let keyframes = sweeps ? LyricSweep.keyframes(LyricSweep.estimated(line, next: next, length: layout.length),
+                                                      rows: layout.rows.map { ($0.start, $0.width) }) : nil
+        rows = layout.rows.indices.map { i in
+            let row = LitRow(), text = layout.rows[i]
+            for layer in [row.layer, row.glow, row.fill] { layer.actions = Self.still }
+            // Row i's band, plus the glow's room above and below.
+            row.layer.frame = CGRect(x: 0, y: layout.size.height - CGFloat(i + 1) * layout.rowHeight, width: stage.bounds.width,
+                                     height: layout.rowHeight + pad * 2)
+            let fill = image(layout, rows: i..<i + 1, margin: pad, color: bright, scale: scale)
+            row.fill.contents = fill
+            row.glow.contents = glowImage(fill, scale: scale)
+            row.glow.opacity = Float(min(1, look.glow * 1.25))
+            for layer in [row.glow, row.fill] {
+                layer.frame = row.layer.bounds
+                layer.contentsScale = scale
+                row.layer.addSublayer(layer)
+            }
+            if let keyframes, let first = keyframes.times.first, let last = keyframes.times.last {
+                gradient(row.mask, width: text.width, height: row.layer.bounds.height)
+                row.mask.position.x = maskX(0, x: text.x, width: text.width)
+                let sweep = timed(CAKeyframeAnimation(keyPath: "position.x"), at: first, duration: last - first)
+                sweep.values = keyframes.values[i].map { maskX($0, x: text.x, width: text.width) }
+                sweep.keyTimes = keyframes.times.map { NSNumber(value: ($0 - first) / max(last - first, 0.01)) }
+                row.mask.add(sweep, forKey: "sweep")
+                row.layer.mask = row.mask
+            }
+            stage.addSublayer(row.layer)
+            return row
         }
-        setLit(1, scale: look.scale ? 1.04 : 1, animated: look.animation != .still)
-        let sweeps = look.animation == .sweep && (line.hasWordTiming || look.estimate) && !line.text.isEmpty
-        guard sweeps, rows.count == layout.rows.count else {
-            rows.forEach { $0.layer.mask = nil }
-            return
+    }
+
+    // MARK: By word
+
+    private func buildWords(_ layout: LyricTextLayout, dim: CGColor, bright: CGColor, scale: CGFloat) {
+        guard let look else { return }
+        let text = Array(line.text.utf16)
+        words = LyricSweep.notes(line, next: next).compactMap { note in
+            guard let r = layout.rows.lastIndex(where: { $0.range.lowerBound <= note.range.lowerBound }) else { return nil }
+            let row = layout.rows[r]
+            // The word's letters, without the space after it.
+            var upper = min(note.range.upperBound, text.count)
+            while upper > note.range.lowerBound, text[upper - 1] == 32 || text[upper - 1] == 9 { upper -= 1 }
+            let from = min(max(CTLineGetOffsetForStringIndex(row.line, note.range.lowerBound, nil), 0), row.width)
+            let to = min(max(CTLineGetOffsetForStringIndex(row.line, upper, nil), from), row.width)
+            let word = LitWord()
+            for layer in [word.layer, word.dim, word.bright, word.glow, word.fill, word.boost, word.pulse] { layer.actions = Self.still }
+            word.layer.frame = CGRect(x: row.x + from, y: layout.size.height - CGFloat(r + 1) * layout.rowHeight,
+                                      width: to - from + pad * 2, height: layout.rowHeight + pad * 2)
+            // Swells from the middle of the letters, a little below center so it rises off the baseline.
+            word.layer.anchorPoint = CGPoint(x: 0.5, y: 0.45)
+            word.layer.position = CGPoint(x: word.layer.frame.midX, y: word.layer.frame.minY + word.layer.frame.height * 0.45)
+            let clip = from...to
+            let fill = image(layout, rows: r..<r + 1, margin: pad, color: bright, scale: scale, clip: clip)
+            let glow = glowImage(fill, scale: scale)
+            word.dim.contents = image(layout, rows: r..<r + 1, margin: pad, color: dim, scale: scale, clip: clip)
+            word.dim.opacity = Self.dimmed
+            word.fill.contents = fill
+            word.glow.contents = glow
+            word.glow.opacity = Float(min(1, look.glow * 1.25))
+            word.pulse.contents = glow
+            for layer in [word.dim, word.bright, word.glow, word.fill, word.boost, word.pulse] {
+                layer.frame = word.layer.bounds
+                layer.contentsScale = scale
+            }
+            word.boost.addSublayer(word.pulse)
+            for layer in [word.glow, word.boost, word.fill] { word.bright.addSublayer(layer) }
+            for layer in [word.dim, word.bright] { word.layer.addSublayer(layer) }
+            gradient(word.mask, width: to - from, height: word.layer.bounds.height)
+            word.bright.mask = word.mask
+            let sweep = timed(CABasicAnimation(keyPath: "position.x"), at: note.start, duration: note.end - note.start)
+            sweep.fromValue = maskX(0, x: 0, width: to - from)
+            sweep.toValue = maskX(to - from, x: 0, width: to - from)
+            word.mask.position.x = maskX(0, x: 0, width: to - from)
+            word.mask.add(sweep, forKey: "sweep")
+            word.boost.opacity = 0
+            if note.held && look.sustain { sustain(word, note) }
+            stage.addSublayer(word.layer)
+            return word
         }
-        if keyframes == nil {
-            let path = line.hasWordTiming ? LyricSweep.words(line, next: next, layout: layout)
-                                          : LyricSweep.estimated(line, next: next, length: layout.length)
-            keyframes = LyricSweep.keyframes(path, rows: layout.rows.map { ($0.start, $0.width) })
-            buildMasks(layout)
-        }
+    }
+
+    /// A held note: swells and lifts a little over the note, its glow builds and gently pulses, then it settles back
+    /// once the voice leaves it.
+    private func sustain(_ word: LitWord, _ note: LyricNote) {
+        guard let look else { return }
+        let duration = note.end - note.start, settle = 0.45
+        let total = duration + settle
+        let grow = 1 + min(0.09, 0.035 + 0.015 * duration)
+        let lift = look.size * 0.08
+        var held = CATransform3DMakeTranslation(0, lift, 0)
+        held = CATransform3DScale(held, grow, grow, 1)
+        let swell = timed(CAKeyframeAnimation(keyPath: "transform"), at: note.start, duration: total)
+        swell.values = [CATransform3DIdentity, held, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
+        swell.keyTimes = [0, NSNumber(value: duration / total), 1]
+        swell.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        word.layer.add(swell, forKey: "hold")
+        guard look.glow > 0 else { return }
+        let rise = min(0.3, duration / 3)
+        let glow = timed(CAKeyframeAnimation(keyPath: "opacity"), at: note.start, duration: total)
+        let peak = min(1, look.glow * 1.4)
+        glow.values = [0, peak, peak, 0]
+        glow.keyTimes = [0, NSNumber(value: rise / total), NSNumber(value: duration / total), 1]
+        word.boost.add(glow, forKey: "hold")
+        let pulse = timed(CABasicAnimation(keyPath: "opacity"), at: note.start + rise, duration: 0.42)
+        pulse.fromValue = 1
+        pulse.toValue = 0.55
+        pulse.autoreverses = true
+        pulse.repeatDuration = max(duration - rise, 0)
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        word.pulse.add(pulse, forKey: "pulse")
+    }
+
+    // MARK: Playback
+
+    private func activate(_ playback: PlaybackSnapshot) {
+        guard let look else { return }
+        // By word, each word carries its own dimmed copy, so the line's base steps aside instantly; by row, the bright
+        // rows fade in over it.
+        let animated = look.animation != .still && !byWord
+        setLit(1, base: byWord ? 0 : Self.dimmed, scale: look.scale ? 1.04 : 1, animated: animated)
         sync(playback)
     }
 
-    private func setLit(_ opacity: Float, scale: CGFloat, animated: Bool) {
-        guard lit.opacity != opacity || content.transform.m11 != scale else { return }
+    private func deactivate() {
+        guard let look else { return }
+        // The highlight fades back into the dimmed line, and the line settles to its normal size.
+        setLit(0, base: Self.dimmed, scale: 1, animated: look.animation != .still)
+        synced = nil
+    }
+
+    private func setLit(_ opacity: Float, base baseOpacity: Float, scale: CGFloat, animated: Bool) {
+        guard lit.opacity != opacity || base.opacity != baseOpacity || content.transform.m11 != scale else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(opacity > 0 ? 0.3 : 0.5)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         if opacity == 0 {
-            // Once faded out, a line no longer sung gives back its bright and glow images; they're redrawn if it returns.
+            // Once faded out, a line no longer sung gives back its bright layers; they're rebuilt if it returns.
             CATransaction.setCompletionBlock { [weak self] in
                 guard let self, self.playback == nil, let drawn = self.drawn else { return }
-                self.rows.forEach { $0.layer.removeFromSuperlayer() }
-                self.rows = []
+                self.release()
                 self.drawn = (drawn.key, false)
             }
         }
+        // Fading out by word, the base fades in as the words fade, so the line never dips.
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = base.opacity
+        if animated && base.opacity != baseOpacity { base.add(fade, forKey: "opacity") }
         lit.opacity = opacity
+        base.opacity = baseOpacity
         content.transform = CATransform3DMakeScale(scale, scale, 1)
         CATransaction.commit()
     }
 
-    /// The soft leading edge of the highlight.
-    private var edge: CGFloat { ceil((look?.size ?? 17) * 0.8) }
-
-    /// Each row's mask: a horizontal gradient, opaque behind the highlight and fading to clear across `edge`.
-    private func buildMasks(_ layout: LyricTextLayout) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (row, text) in zip(rows, layout.rows) {
-            let mask = row.mask
-            mask.startPoint = CGPoint(x: 0, y: 0.5)
-            mask.endPoint = CGPoint(x: 1, y: 0.5)
-            let width = text.width + pad * 2 + edge
-            mask.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-            mask.locations = [0, NSNumber(value: Double((text.width + pad * 2) / width)), 1]
-            mask.frame = CGRect(x: 0, y: 0, width: width, height: row.layer.bounds.height)
-            row.layer.mask = mask
-        }
-        CATransaction.commit()
-    }
-
-    /// The mask's center for a highlight that has reached `reach` (0...width) into a row. Its opaque part covers the
-    /// row plus the glow's padding; the soft edge starts just before the row and ends past it, so the first and last
-    /// letters light fully, glow included.
-    private func maskX(_ reach: CGFloat, row: LyricTextLayout.Row) -> CGFloat {
-        let share = row.width > 0 ? reach / row.width : 0
-        let lead = pad + row.x - edge + share * (row.width + pad + edge)
-        return lead - (row.width + pad * 2) + (row.width + pad * 2 + edge) / 2
-    }
-
-    /// Starts (or freezes) the sweep at the playback position. Re-run on every playback update, but a sweep already
-    /// on time is left alone: only seeks, pauses, speed changes and real drift restart it.
+    /// Points the stage clock at the playback position. Re-run on every playback update, but a clock already on time
+    /// is left alone: only seeks, pauses, speed changes and real drift move it.
     private func sync(_ playback: PlaybackSnapshot) {
-        guard let keyframes, let layout = textLayout, let first = keyframes.times.first, let last = keyframes.times.last else { return }
         let now = CACurrentMediaTime()
         let position = (playback.position() ?? 0) + LyricLine.lead
         if let synced, synced.playing == playback.isPlaying, synced.rate == playback.rate {
@@ -436,26 +583,9 @@ final class LyricLineLayerView: NSView {
         synced = (now, position, playback.rate, playback.isPlaying)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (i, row) in layout.rows.enumerated() {
-            let mask = rows[i].mask
-            let values = keyframes.values[i]
-            mask.removeAllAnimations()
-            mask.position.x = maskX(LyricSweep.value(keyframes.times, values, at: position), row: row)
-            guard playback.isPlaying, position < last else { continue }
-            let duration = max(last - first, 0.01)
-            let animation = CAKeyframeAnimation(keyPath: "position.x")
-            animation.values = values.map { maskX($0, row: row) }
-            animation.keyTimes = keyframes.times.map { NSNumber(value: ($0 - first) / duration) }
-            animation.calculationMode = .linear
-            animation.duration = duration
-            animation.speed = Float(playback.rate)
-            // Anchored by start time, in the past mid-line or just ahead when the line lit early (`lead`). Not
-            // `timeOffset`: that wraps the animation, so it would end holding its value at the offset, not the end.
-            animation.beginTime = mask.convertTime(now, from: nil) + (first - position) / playback.rate
-            animation.fillMode = .both
-            animation.isRemovedOnCompletion = false
-            mask.add(animation, forKey: "sweep")
-        }
+        stage.beginTime = lit.convertTime(now, from: nil)
+        stage.timeOffset = position
+        stage.speed = playback.isPlaying ? Float(playback.rate) : 0
         CATransaction.commit()
     }
 }
