@@ -11,7 +11,9 @@ struct SettingsView: View {
     @AppStorage(SettingsPane.storageKey) private var pane = SettingsPane.general
 
     var body: some View {
-        NavigationSplitView {
+        // Always both columns. Left to itself the split view collapses the sidebar on leaving full screen, and with
+        // the sidebar toggle removed nothing brings it back.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: Binding<SettingsPane?>(get: { pane }, set: { if let new = $0 { pane = new } })) {
                 Section {
                     ForEach(SettingsPane.features) { PaneRow(pane: $0) }
