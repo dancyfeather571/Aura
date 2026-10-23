@@ -233,11 +233,6 @@ struct PosterView: View {
             .overlay {
                 if !tinted && l.frame > 0 && style.recess > 0 { Recess(depth: style.recess) }
             }
-            .overlay {
-                if !tinted && style.glass {
-                    Glass(info: l.info, paper: l.paper, strength: style.reflection, glossy: style.glossy)
-                }
-            }
             .clipShape(ContainerRelativeShape())
             .padding(l.frame)
             .background {
@@ -247,7 +242,17 @@ struct PosterView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            // Over the whole widget, frame included: one pane of glass.
+            .overlay {
+                if !tinted && style.glass { Glass(text: Self.textRect(l), strength: style.reflection, glossy: style.glossy) }
+            }
         }
+    }
+
+    /// Where the lines of type actually are, in the widget's coordinates.
+    static func textRect(_ l: WallposterLayout) -> CGRect {
+        let y = l.beside ? l.info.maxY - l.textHeight : l.info.minY
+        return CGRect(x: l.frame + l.info.minX, y: l.frame + y, width: l.info.width, height: l.textHeight)
     }
 
     /// The cover filling the poster; on a wide widget, the cover at full height over a blurred fill of itself.
@@ -397,17 +402,17 @@ private struct Recess: View {
     }
 }
 
-/// Glass over the whole poster, one surface: a faint sheen from the top left, a diagonal reflection, and the
-/// glass's edge catching the light. Over the details the reflection is held back to a trace, so it never
-/// competes with the type. A drawing, so it doesn't move.
+/// Glass over the whole widget, frame and all, as one pane: a faint sheen from the top left, a diagonal reflection
+/// across the full width, and the glass's edge catching the light along the widget's outline. Over the lines of type
+/// the reflection is held to half strength so it never competes with them. A drawing, so it doesn't move.
 private struct Glass: View {
-    let info: CGRect
-    let paper: CGSize
+    let text: CGRect
     let strength: CGFloat
     let glossy: Bool
 
     var body: some View {
         let s = strength * (glossy ? 1 : 0.45)
+        let shape = ContainerRelativeShape()
         ZStack {
             LinearGradient(colors: [.white.opacity(0.1 * s), .clear], startPoint: .topLeading, endPoint: .center)
             LinearGradient(stops: [
@@ -419,18 +424,16 @@ private struct Glass: View {
                 .mask {
                     ZStack(alignment: .topLeading) {
                         Color.white
-                        Color.black.opacity(0.75).frame(width: info.width, height: info.height).offset(x: info.minX, y: info.minY)
+                        Color.black.opacity(0.5).frame(width: text.width, height: text.height).offset(x: text.minX, y: text.minY)
                             .blendMode(.destinationOut)
                     }
                     .compositingGroup()
                 }
-            VStack(spacing: 0) {
-                Rectangle().fill(.white.opacity(0.3 * s)).frame(height: 1)
-                Spacer(minLength: 0)
-                Rectangle().fill(.black.opacity(0.1 * s)).frame(height: 1)
-            }
+            shape.inset(by: 0.5)
+                .stroke(LinearGradient(colors: [.white.opacity(0.35 * s), .clear, .black.opacity(0.12 * s)],
+                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
         }
-        .frame(width: paper.width, height: paper.height)
+        .clipShape(shape)
         .allowsHitTesting(false)
     }
 }
