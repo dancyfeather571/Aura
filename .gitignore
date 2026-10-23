@@ -2,3 +2,18 @@ build/
 *.xcodeproj/
 DerivedData/
 .DS_Store
+
+# Xcode per-user state and results
+xcuserdata/
+*.xcresult
+
+# Profiling and benchmark output
+*.trace
+*.ktrace
+*.log
+
+# Secrets and signing material
+.env
+*.p12
+*.mobileprovision
+*.pem
