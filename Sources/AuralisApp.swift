@@ -64,7 +64,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         SpinClock.shared.follow(session, settings) // Before the widgets, so they start on the shared angle.
         widgets = [ArtworkWidgetController(store: settings, session: session), DesktopItemController(store: settings, session: session),
                    DockWidgetController(store: settings, session: session),
-                   LyricsWidgetController(store: settings, session: session)]
+                   LyricsWidgetController(store: settings, session: session), WallposterController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
         installMainMenu()
         dockTile = DockTileController(store: settings, session: session)
@@ -214,12 +214,14 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         menu.addItem(ClosureMenuItem("Show Dock Companion", checked: s.dock.enabled) { [weak self] in self?.settings.settings.dock.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Dynamic Notch", checked: s.notchEnabled) { [weak self] in self?.settings.settings.notchEnabled.toggle() })
         menu.addItem(ClosureMenuItem("Show Lyrics", checked: s.lyricsWindow.enabled) { [weak self] in self?.settings.settings.lyricsWindow.enabled.toggle() })
+        menu.addItem(ClosureMenuItem("Show Wallposter", checked: s.wallposter.window.enabled) { [weak self] in self?.settings.settings.wallposter.window.enabled.toggle() })
         menu.addItem(ClosureMenuItem("Open Unified Player") { [weak self] in self?.openUnifiedPlayer() })
-        if s.artwork.clickThrough || s.dock.clickThrough || s.lyricsWindow.clickThrough {
+        if s.artwork.clickThrough || s.dock.clickThrough || s.lyricsWindow.clickThrough || s.wallposter.window.clickThrough {
             menu.addItem(ClosureMenuItem("Disable Click-Through") { [weak self] in
                 self?.settings.settings.artwork.clickThrough = false
                 self?.settings.settings.dock.clickThrough = false
                 self?.settings.settings.lyricsWindow.clickThrough = false
+                self?.settings.settings.wallposter.window.clickThrough = false
             })
         }
         let toggle = ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() }

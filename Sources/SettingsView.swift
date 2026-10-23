@@ -36,6 +36,7 @@ struct SettingsView: View {
         case .general: GeneralPane(store: store, shortcuts: shortcuts)
         case .desktop: DesktopPane(store: store, session: session)
         case .miniPlayer: MiniPlayerPane(store: store, session: session)
+        case .wallposter: WallposterPane(store: store, session: session)
         case .notch: NotchPane(store: store, session: session)
         case .menuBar: MenuBarPane(store: store, session: session)
         case .lyrics: LyricsPane(store: store, session: session)
@@ -47,7 +48,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, desktop, miniPlayer, notch, menuBar, lyrics, edgeLyrics, appearance, diagnostics
+    case general, desktop, miniPlayer, wallposter, notch, menuBar, lyrics, edgeLyrics, appearance, diagnostics
 
     static let storageKey = "settingsPane"
     var id: Self { self }
@@ -58,6 +59,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "General"
         case .desktop: return "Desktop & Dock"
         case .miniPlayer: return "Mini Player"
+        case .wallposter: return "Wallposter"
         case .notch: return "Dynamic Notch"
         case .menuBar: return "Menu Bar"
         case .lyrics: return "Lyrics & Notifications"
@@ -72,6 +74,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "gearshape.fill"
         case .desktop: return "dock.rectangle"
         case .miniPlayer: return "play.square.fill"
+        case .wallposter: return "photo.artframe"
         case .notch: return "capsule.fill"
         case .menuBar: return "menubar.rectangle"
         case .lyrics: return "quote.bubble.fill"
@@ -86,6 +89,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return .gray
         case .desktop: return .blue
         case .miniPlayer: return .pink
+        case .wallposter: return .brown
         case .notch: return .indigo
         case .menuBar: return .teal
         case .lyrics: return .orange
@@ -847,6 +851,65 @@ private extension VisualizerStyle {
 }
 
 // MARK: - Dynamic Notch
+
+// MARK: - Wallposter
+
+private struct WallposterPane: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let s = store.settings
+        let p = s.wallposter
+        PaneForm {
+            PaneHeader(pane: .wallposter, summary: "The album that's playing as a poster on your desktop. Bigger, it gains whitespace and more lines; smaller, it simplifies down to title, artist and artwork.",
+                       toggle: ("Show Wallposter", $store.settings.wallposter.window.enabled))
+            Section {
+                ScaledPreview(size: p.contentSize, fit: CGSize(width: 220, height: 240)) {
+                    PosterContent(session: session, poster: p, design: Typography(s, side: 0).design)
+                }
+                .padding(.vertical, 6)
+            }
+            Section("Poster") {
+                Toggle("Artwork only", isOn: $store.settings.wallposter.artworkOnly)
+                    .help("Just the album cover: no frame, no text.")
+                if !p.artworkOnly {
+                    Picker("Background", selection: $store.settings.wallposter.background) {
+                        ForEach(PosterBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Toggle("Album name, when there's room", isOn: $store.settings.wallposter.showAlbum)
+                    Toggle("Length and source app, when there's room", isOn: $store.settings.wallposter.showDetails)
+                }
+                SliderRow(title: "Corner radius", value: $store.settings.wallposter.window.cornerRadius, range: WallposterSettings.cornerRange)
+                SliderRow(title: "Shadow", value: $store.settings.wallposter.shadow, range: 0...1, step: 0.05,
+                          format: { "\(Int(($0 * 100).rounded()))%" })
+            }
+            if !p.artworkOnly {
+                Section("Frame") {
+                    Toggle("Frame", isOn: $store.settings.wallposter.frame)
+                    if p.frame {
+                        ColorPicker("Frame color", selection: Binding(
+                            get: { Color(nsColor: NSColor(hex: p.frameHex) ?? .black) },
+                            set: { store.settings.wallposter.frameHex = NSColor($0).hexString }), supportsOpacity: false)
+                        SliderRow(title: "Thickness", value: $store.settings.wallposter.frameThickness, range: WallposterSettings.frameRange)
+                    }
+                }
+            }
+            Section {
+                SliderRow(title: p.artworkOnly ? "Size" : "Width", value: $store.settings.wallposter.width, range: WallposterSettings.widthRange)
+                if !p.artworkOnly {
+                    SliderRow(title: "Height", value: $store.settings.wallposter.height, range: WallposterSettings.heightRange)
+                }
+                Button("Reset Size and Position") { store.settings.wallposter.resetLayout() }
+            } header: {
+                Text("Size")
+            } footer: {
+                Note("Drag the poster to move it and its corner grip to resize it. It remembers its place on each display.")
+            }
+            WindowBehaviorSection(window: $store.settings.wallposter.window)
+        }
+    }
+}
 
 private struct NotchPane: View {
     @Bindable var store: SettingsStore

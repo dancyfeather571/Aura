@@ -344,6 +344,9 @@ struct Settings: Codable, Equatable {
     var edgeLyrics = EdgeLyricsSettings()
     var unified = UnifiedPlayerSettings()
 
+    // Wallposter
+    var wallposter = WallposterSettings()
+
     // Song notifications
     var notifyEnabled = false
     var notifyOnTrackChange = true
