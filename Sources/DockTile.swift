@@ -300,9 +300,6 @@ final class DockTileController: @unchecked Sendable {
         view.imageScaling = .scaleProportionallyUpOrDown
         return view
     }()
-    /// Kept while paused, so the disc stops and resumes where it was.
-    private var degrees = 0.0
-    private var lastTick = CACurrentMediaTime()
 
     init(store: SettingsStore, session: MusicSessionManager) {
         self.store = store
@@ -321,6 +318,7 @@ final class DockTileController: @unchecked Sendable {
         withObservationTracking {
             _ = session.current?.isPlaying
             _ = session.artwork
+            _ = SpinClock.shared.timeline // Pauses and speed changes: redraw at the shared angle.
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.update(); self?.trackSession() }
         }
@@ -358,7 +356,6 @@ final class DockTileController: @unchecked Sendable {
 
     private func startTimer() {
         guard timer == nil else { return }
-        lastTick = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] _ in self?.tick() }
         timer.tolerance = 0.2 / Self.framesPerSecond
         RunLoop.main.add(timer, forMode: .common)
@@ -370,15 +367,13 @@ final class DockTileController: @unchecked Sendable {
         timer = nil
     }
 
-    private func tick() {
-        let now = CACurrentMediaTime()
-        degrees = (degrees + (now - lastTick) * Self.degreesPerSecond * store.settings.animationSpeed).truncatingRemainder(dividingBy: 360)
-        lastTick = now
-        draw()
-    }
+    private func tick() { draw() }
 
     private func draw() {
-        let angle = store.settings.dockTileSpin ? CGFloat(degrees * .pi / 180) : 0
+        // The shared clock's angle, so the icon matches the Mini Player and desktop item. A frame stays up for a tenth of
+        // a second, so it shows the angle at the middle of that time: never more than half a frame off either way.
+        let turns = SpinClock.shared.timeline.turns(at: CACurrentMediaTime() + 0.5 / Self.framesPerSecond)
+        let angle = store.settings.dockTileSpin ? CGFloat(2 * .pi * (turns - turns.rounded(.down))) : 0
         guard let frame = DockTileRenderer.render(store.settings.dockTileStyle, artwork: art, angle: angle, pixels: Self.pixels,
                                                   label: CGFloat(store.settings.dockTileVinylLabel)) else { return }
         tileView.image = NSImage(cgImage: frame, size: NSSize(width: 128, height: 128))

@@ -184,7 +184,7 @@ struct MiniPlayerView: View {
         let art = session.artwork(side: m.art, scale: 2)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         return ZStack {
             DiscView(style: s.miniLayout.disc ?? .cd, artwork: art, artworkKey: session.current?.artworkKey, side: m.art,
-                     spinning: s.miniLayout.spins && session.current?.isPlaying == true, speed: s.animationSpeed,
+                     spins: s.miniLayout.spins, timeline: SpinClock.shared.timeline,
                      label: CGFloat(s.miniVinylLabel))
                 .allowsHitTesting(false)
             if showsControls(s) {
@@ -445,8 +445,9 @@ struct DiscView: NSViewRepresentable {
     let artwork: CGImage?
     let artworkKey: String?
     let side: CGFloat
-    let spinning: Bool
-    let speed: Double
+    /// The layout spins (Spinning CD / Spinning Vinyl): follow the shared clock. Otherwise the disc stands still.
+    let spins: Bool
+    let timeline: SpinClock.Timeline
     /// Vinyl label diameter as a fraction of the record's.
     var label = DockTileRenderer.defaultVinylLabel
 
@@ -456,7 +457,9 @@ struct DiscView: NSViewRepresentable {
     final class DiscLayerView: NSView {
         private let under = CALayer(), print = CALayer(), over = CALayer()
         private var renderedKey: String?
-        private var period: CFTimeInterval = 0
+        /// The rotation asked for, and the one currently on the layer.
+        private var wanted: SpinClock.Timeline?
+        private var applied: SpinClock.Timeline??
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -497,35 +500,44 @@ struct DiscView: NSViewRepresentable {
                 CATransaction.commit()
                 renderedKey = key
             }
-            let period = 360 / (DockTileController.degreesPerSecond * max(0.25, disc.speed))
-            if print.animation(forKey: "spin") == nil || period != self.period {
-                let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-                spin.fromValue = 0
-                spin.toValue = -2 * Double.pi // Clockwise.
-                spin.duration = period
-                spin.repeatCount = .infinity
-                spin.isRemovedOnCompletion = false
-                print.add(spin, forKey: "spin")
-                self.period = period
-                if !disc.spinning { pause() }
+            wanted = disc.spins ? disc.timeline : nil
+            applySpin()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Shown again or moved to another display: pick the shared angle up again rather than trusting old state.
+            applied = .none
+            applySpin()
+        }
+
+        /// Puts the shared timeline on the printed layer: a repeating Core Animation turn whose start is placed so its
+        /// angle equals the clock's at every moment (the render server keeps it going, no timer); frozen at the
+        /// clock's angle while paused; upright for discs that don't spin.
+        private func applySpin() {
+            guard window != nil, applied != .some(wanted) else { return }
+            applied = .some(wanted)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            print.removeAnimation(forKey: "spin")
+            if let t = wanted {
+                print.transform = CATransform3DMakeRotation(-2 * .pi * t.turns, 0, 0, 1) // Clockwise.
+                if t.running {
+                    print.transform = CATransform3DIdentity
+                    let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+                    spin.fromValue = 0
+                    spin.toValue = -2 * Double.pi
+                    spin.duration = t.period
+                    spin.repeatCount = .infinity
+                    // A turn that started `turns` of a period before the anchor is exactly at the clock's angle now.
+                    spin.beginTime = print.convertTime(t.anchor - t.turns * t.period, from: nil)
+                    spin.isRemovedOnCompletion = false
+                    print.add(spin, forKey: "spin")
+                }
+            } else {
+                print.transform = CATransform3DIdentity
             }
-            disc.spinning ? resume() : pause()
-        }
-
-        private func pause() {
-            guard print.speed != 0 else { return }
-            let now = print.convertTime(CACurrentMediaTime(), from: nil)
-            print.speed = 0
-            print.timeOffset = now
-        }
-
-        private func resume() {
-            guard print.speed == 0 else { return }
-            let paused = print.timeOffset
-            print.speed = 1
-            print.timeOffset = 0
-            print.beginTime = 0
-            print.beginTime = print.convertTime(CACurrentMediaTime(), from: nil) - paused
+            CATransaction.commit()
         }
     }
 }

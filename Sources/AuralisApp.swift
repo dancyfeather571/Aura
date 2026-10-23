@@ -58,6 +58,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
         applySessionSettings(settings.settings)
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
+        SpinClock.shared.follow(session, settings) // Before the widgets, so they start on the shared angle.
         widgets = [ArtworkWidgetController(store: settings, session: session), DesktopItemController(store: settings, session: session),
                    DockWidgetController(store: settings, session: session),
                    LyricsWidgetController(store: settings, session: session)]
