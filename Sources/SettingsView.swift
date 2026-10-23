@@ -592,91 +592,139 @@ private struct MiniPlayerPane: View {
     @State private var previewUI = WidgetUIState()
 
     var body: some View {
-        let layout = store.settings.miniLayout
+        let desktop = store.settings.miniIsDesktop
         PaneForm {
-            PaneHeader(pane: .miniPlayer, summary: "A floating player for your desktop, in eleven layouts.",
+            PaneHeader(pane: .miniPlayer, summary: "A floating player in eleven layouts, or a music icon on your desktop.",
                        toggle: ("Show Mini Player", $store.settings.artwork.enabled))
             if store.settings.artwork.enabled {
-                Section { preview.padding(.vertical, 6) }
+                Section { (desktop ? AnyView(desktopPreview) : AnyView(preview)).padding(.vertical, 6) }
                 Section {
-                    Picker("Position", selection: Binding(get: { store.settings.miniMode },
-                                                          set: { store.settings.setMiniMode($0) })) {
+                    Picker("Mode", selection: Binding(get: { store.settings.miniMode }, set: { store.settings.setMiniMode($0) })) {
                         Text("Floating").tag(MiniPlayerMode.floating)
-                        Text("Desktop Widget").tag(MiniPlayerMode.desktop)
+                        Text("Desktop").tag(MiniPlayerMode.desktop)
                     }
                     .pickerStyle(.segmented)
-                    if store.settings.miniIsDesktop {
-                        Toggle("Match macOS appearance", isOn: $store.settings.miniMatchSystem)
-                            .help("Light or dark mode and the accent color from System Settings › Appearance.")
-                        Toggle("Hide when macOS hides desktop widgets", isOn: $store.settings.miniFollowWidgetSettings)
-                            .help("Follows “Show Widgets” in System Settings › Desktop & Dock.")
-                    }
                 } header: {
                     Text("Positioning")
                 } footer: {
-                    Note(store.settings.miniIsDesktop
-                         ? "Sits on the desktop behind every window, like a macOS widget, and stays put when windows move aside to show the desktop. It's never shown over full-screen apps, and it covers desktop icons beneath it, so place it on clear wallpaper. Each mode remembers its own position and size."
+                    Note(desktop
+                         ? "An icon among your desktop items, sized and spaced by Finder's desktop View Options. It snaps to Finder's grid and moves aside only when one of Finder's icons takes its place. Each mode remembers its own position."
                          : "A floating window above or among your apps; its layer is set under Window. Each mode remembers its own position and size.")
                 }
                 Section("Layout") {
+                    let options = desktop ? MiniPlayerLayout.desktopLayouts : MiniPlayerLayout.allCases
+                    let current = desktop ? store.settings.desktopLayout : store.settings.miniLayout
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {
-                        ForEach(MiniPlayerLayout.allCases, id: \.self) { option in
-                            LayoutTile(layout: option, selected: layout == option) { store.settings.miniLayout = option }
+                        ForEach(options, id: \.self) { option in
+                            LayoutTile(layout: option, selected: current == option) {
+                                if desktop { store.settings.miniDesktopLayout = option } else { store.settings.miniLayout = option }
+                            }
                         }
                     }
                     .padding(.vertical, 4)
                 }
-                Section {
-                    SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
-                    if layout.usesCornerRadius {
-                        SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
-                    }
-                    if layout.hasBackground {
-                        Picker("Background", selection: $store.settings.miniBackground) {
-                            ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                    }
-                } header: {
-                    Text("Style")
-                } footer: {
-                    if layout.spins { Note("Spins while music plays and stops when it pauses. Speed follows Appearance › Animation speed.") }
-                }
-                Section("Content") {
-                    if layout == .square {
-                        Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
-                        Picker("Title and artist", selection: $store.settings.textPlacement) {
-                            Text("Over the artwork").tag(TextPlacement.overlay)
-                            Text("Below the artwork").tag(TextPlacement.below)
-                            Text("Hidden").tag(TextPlacement.hidden)
-                        }
-                    } else if layout.hasOptionalText {
-                        Toggle("Show title and artist", isOn: Binding(
-                            get: { store.settings.textPlacement != .hidden },
-                            // Square's own choice (over or below) is kept unless the text is turned back on from hidden.
-                            set: { store.settings.textPlacement = $0 ? (store.settings.textPlacement == .hidden ? .below : store.settings.textPlacement) : .hidden }))
-                    }
-                    if layout.hasProgress {
-                        Toggle("Show progress", isOn: $store.settings.miniShowProgress)
-                    }
-                    Picker("Playback controls", selection: $store.settings.controlsMode) {
-                        Text("Show on hover").tag(ControlsMode.hover)
-                        Text("Always").tag(ControlsMode.always)
-                        Text("Never").tag(ControlsMode.never)
-                    }
-                }
-                VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
-                                  inlineSupported: layout.supportsInlineVisualizer)
-                WindowBehaviorSection(window: $store.settings.artwork, desktop: store.settings.miniIsDesktop)
-                Section {
-                    Button("Reset Position and Size") {
-                        store.settings.artwork.placement = nil
-                        store.settings.artworkSize = Settings().artworkSize
-                    }
-                } footer: {
-                    Note("Button styles, secondary buttons and colors are in Appearance; the lyric line is in Lyrics & Notifications.")
-                }
+                if desktop { desktopSections } else { floatingSections }
             }
         }
+    }
+
+    @ViewBuilder
+    private var desktopSections: some View {
+        let options = FinderDesktopOptions.current()
+        Section {
+            Picker("Label", selection: $store.settings.miniDesktopLabel) {
+                Text("Song title").tag(DesktopLabel.title)
+                Text("Artist").tag(DesktopLabel.artist)
+                Text("Both").tag(DesktopLabel.both)
+                Text("Hidden").tag(DesktopLabel.hidden)
+            }
+            LabeledContent("Finder icon size", value: "\(Int(options.iconSize)) pt")
+            LabeledContent("Finder text size", value: "\(Int(options.textSize)) pt, label \(options.labelOnBottom ? "below" : "beside") the icon")
+            LabeledContent("Avoid Finder's icons", value: AXIsProcessTrusted() ? "On" : "Needs Accessibility access")
+        } header: {
+            Text("Desktop item")
+        } footer: {
+            Note("Size, spacing, text size and label position follow Finder › View › Show View Options on the desktop. Click to select, double-click to play or pause, drag to move; playback controls appear on hover. Finder doesn't know about the item, so it won't make room for it: if one of its icons lands on the item's cell, Auralis moves to the nearest free cell and returns when the cell is free.")
+        }
+        Section {
+            Toggle("Match macOS appearance", isOn: $store.settings.miniMatchSystem)
+                .help("Light or dark mode and the accent color from System Settings › Appearance.")
+            Toggle("Hide when macOS hides desktop items", isOn: $store.settings.miniFollowWidgetSettings)
+                .help("Follows “Show Items: On Desktop” in System Settings › Desktop & Dock.")
+        } header: {
+            Text("System")
+        }
+        WindowBehaviorSection(window: $store.settings.artwork, desktop: true)
+        Section {
+            Button("Reset Position") { store.settings.artwork.placement = nil }
+        }
+    }
+
+    @ViewBuilder
+    private var floatingSections: some View {
+        let layout = store.settings.miniLayout
+        Section {
+            SliderRow(title: "Size", value: $store.settings.artworkSize, range: Settings.artworkSizeRange, step: 10)
+            if layout.usesCornerRadius {
+                SliderRow(title: "Corner radius", value: $store.settings.artwork.cornerRadius, range: 0...60)
+            }
+            if layout.hasBackground {
+                Picker("Background", selection: $store.settings.miniBackground) {
+                    ForEach(MiniPlayerBackground.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            }
+        } header: {
+            Text("Style")
+        } footer: {
+            if layout.spins { Note("Spins while music plays and stops when it pauses. Speed follows Appearance › Animation speed.") }
+        }
+        Section("Content") {
+            if layout == .square {
+                Toggle("Show album artwork", isOn: $store.settings.artworkShowImage)
+                Picker("Title and artist", selection: $store.settings.textPlacement) {
+                    Text("Over the artwork").tag(TextPlacement.overlay)
+                    Text("Below the artwork").tag(TextPlacement.below)
+                    Text("Hidden").tag(TextPlacement.hidden)
+                }
+            } else if layout.hasOptionalText {
+                Toggle("Show title and artist", isOn: Binding(
+                    get: { store.settings.textPlacement != .hidden },
+                    // Square's own choice (over or below) is kept unless the text is turned back on from hidden.
+                    set: { store.settings.textPlacement = $0 ? (store.settings.textPlacement == .hidden ? .below : store.settings.textPlacement) : .hidden }))
+            }
+            if layout.hasProgress {
+                Toggle("Show progress", isOn: $store.settings.miniShowProgress)
+            }
+            Picker("Playback controls", selection: $store.settings.controlsMode) {
+                Text("Show on hover").tag(ControlsMode.hover)
+                Text("Always").tag(ControlsMode.always)
+                Text("Never").tag(ControlsMode.never)
+            }
+        }
+        VisualizerSection(visualizer: $store.settings.miniVisualizer, store: store, session: session,
+                          inlineSupported: layout.supportsInlineVisualizer)
+        WindowBehaviorSection(window: $store.settings.artwork)
+        Section {
+            Button("Reset Position and Size") {
+                store.settings.artwork.placement = nil
+                store.settings.artworkSize = Settings().artworkSize
+            }
+        } footer: {
+            Note("Button styles, secondary buttons and colors are in Appearance; the lyric line is in Lyrics & Notifications.")
+        }
+    }
+
+    /// The desktop item as it looks on the desktop, on a dark backdrop.
+    private var desktopPreview: some View {
+        let model = DesktopItemModel()
+        model.options = FinderDesktopOptions.current()
+        model.pitch = DesktopGrid.estimatedPitch(model.options)
+        return DesktopItemView(session: session, store: store, ui: previewUI, model: model, actions: WidgetActions())
+            .allowsHitTesting(false)
+            .padding(16)
+            .background(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)], startPoint: .top, endPoint: .bottom),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(maxWidth: .infinity)
     }
 
     /// The real Mini Player view, scaled down to fit.

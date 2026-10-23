@@ -304,13 +304,13 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// What macOS says about the desktop. There is no public API for the desktop widget settings (System Settings ›
-/// Desktop & Dock › Widgets); they are read from the Window Manager's preferences, whose keys are undocumented, so
+/// What macOS says about the desktop. There is no public API for the desktop item settings (System Settings ›
+/// Desktop & Dock › Show Items); they are read from the Window Manager's preferences, whose keys are undocumented, so
 /// anything missing reads as "show". Changes arrive by key-value observing (cfprefsd forwards other processes'
 /// writes), and appearance changes by the distributed notification macOS posts: no polling.
 final class MacDesktop: NSObject {
     static let shared = MacDesktop()
-    private static let keys = ["GloballyEnabled", "StandardHideWidgets", "StageManagerHideWidgets"]
+    private static let keys = ["GloballyEnabled", "StandardHideDesktopIcons", "HideDesktop"]
     private let windowManager = UserDefaults(suiteName: "com.apple.WindowManager")
     private var handlers: [() -> Void] = []
 
@@ -323,10 +323,10 @@ final class MacDesktop: NSObject {
 
     func onChange(_ handler: @escaping () -> Void) { handlers.append(handler) }
 
-    /// "Show Widgets: On Desktop" (or "In Stage Manager" while Stage Manager is on) is off.
-    var widgetsHidden: Bool {
+    /// "Show Items: On Desktop" (or "In Stage Manager" while Stage Manager is on) is off.
+    var itemsHidden: Bool {
         guard let d = windowManager else { return false }
-        return d.bool(forKey: d.bool(forKey: "GloballyEnabled") ? "StageManagerHideWidgets" : "StandardHideWidgets")
+        return d.bool(forKey: d.bool(forKey: "GloballyEnabled") ? "HideDesktop" : "StandardHideDesktopIcons")
     }
 
     /// The macOS light/dark setting, also while Auralis's own theme overrides the app's appearance.
@@ -346,23 +346,18 @@ final class ArtworkWidgetController: WidgetWindowController {
     init(store: SettingsStore, session: MusicSessionManager) {
         super.init(name: "Mini Player", store: store, session: session, settingsPath: \.artwork, margin: 24)
         setContent(MiniPlayerView(session: session, store: store, ui: ui, actions: actions, margin: margin))
-        MacDesktop.shared.onChange { [weak self] in self?.apply() }
         apply()
     }
 
-    override var desktopMode: Bool { store.settings.miniIsDesktop }
-    override var systemLook: Bool { store.settings.miniUsesSystemLook }
-
+    /// Desktop mode is drawn by `DesktopItemController`.
     override func apply() {
-        let s = store.settings
-        autoHidden = s.miniIsDesktop && s.miniFollowWidgetSettings && MacDesktop.shared.widgetsHidden
+        autoHidden = store.settings.miniIsDesktop
         super.apply()
     }
 
     override func addMenuItems(to menu: NSMenu) {
-        menu.addItem(ClosureMenuItem("Desktop Widget", checked: store.settings.miniIsDesktop) { [weak self] in
-            guard let self else { return }
-            self.store.settings.setMiniMode(self.store.settings.miniIsDesktop ? .floating : .desktop)
+        menu.addItem(ClosureMenuItem("Desktop Mode", checked: false) { [weak self] in
+            self?.store.settings.setMiniMode(.desktop)
         })
     }
 

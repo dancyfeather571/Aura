@@ -20,6 +20,11 @@ struct ParkedLayout: Codable, Equatable {
     var size: Double?
 }
 
+extension MiniPlayerLayout {
+    /// The layouts that work as a desktop icon: artwork or a disc, nothing else.
+    static let desktopLayouts: [MiniPlayerLayout] = [.square, .rounded, .cd, .spinningCD, .vinyl, .spinningVinyl]
+}
+
 enum MiniPlayerLayout: String, Codable, CaseIterable {
     case square, rounded, cd, spinningCD, vinyl, spinningVinyl, horizontal, horizontalSlim, vertical, minimal, simple
 }
@@ -150,8 +155,11 @@ struct Settings: Codable, Equatable {
     var miniParked = ParkedLayout()
     /// Desktop mode: light/dark and accent color from macOS rather than Appearance.
     var miniMatchSystem = true
-    /// Desktop mode: hide when macOS is set not to show widgets on the desktop.
+    /// Desktop mode: hide when macOS is set not to show items on the desktop.
     var miniFollowWidgetSettings = true
+    /// Desktop mode has its own layout, one of `MiniPlayerLayout.desktopLayouts`.
+    var miniDesktopLayout = MiniPlayerLayout.spinningCD
+    var miniDesktopLabel = DesktopLabel.both
 
     // Dock companion
     var dock = WidgetWindowSettings(cornerRadius: 14)
@@ -359,5 +367,8 @@ extension Settings {
     }
 
     var miniIsDesktop: Bool { miniMode == .desktop }
+    var desktopLayout: MiniPlayerLayout {
+        MiniPlayerLayout.desktopLayouts.contains(miniDesktopLayout) ? miniDesktopLayout : .spinningCD
+    }
     var miniUsesSystemLook: Bool { miniIsDesktop && miniMatchSystem }
 }

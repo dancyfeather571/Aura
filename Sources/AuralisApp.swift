@@ -58,7 +58,8 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
         applySessionSettings(settings.settings)
         session.start(enableSystemProvider: settings.settings.systemNowPlayingEnabled)
-        widgets = [ArtworkWidgetController(store: settings, session: session), DockWidgetController(store: settings, session: session),
+        widgets = [ArtworkWidgetController(store: settings, session: session), DesktopItemController(store: settings, session: session),
+                   DockWidgetController(store: settings, session: session),
                    LyricsWidgetController(store: settings, session: session)]
         widgets.forEach { $0.openSettings = { [weak self] in self?.openSettings() } }
         installMainMenu()
