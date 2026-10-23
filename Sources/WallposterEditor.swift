@@ -254,7 +254,8 @@ struct WallposterEditorView: View {
         LabeledContent(title) {
             HStack {
                 Slider(value: value, in: range, step: step)
-                Text(format(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                Text(format(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    .frame(minWidth: 40, alignment: .trailing)
             }
         }
     }
