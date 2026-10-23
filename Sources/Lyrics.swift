@@ -141,6 +141,18 @@ final class LyricTimingDiagnostics {
 @Observable
 final class LyricsModel {
     var state = LyricsState.off
+    /// Settings' lyric offset in milliseconds, kept here so every display (Lyrics Window, Edge Lyrics, Mini Player,
+    /// notch) shifts by the same amount.
+    var offset = 0.0
+
+    /// Playback as lyric displays should see it: shifted by the offset (positive shows lyrics earlier). The lyrics
+    /// themselves are untouched, and every display uses this one shifted position, so they stay in step.
+    func playback(_ snapshot: PlaybackSnapshot) -> PlaybackSnapshot {
+        guard offset != 0, let elapsed = snapshot.elapsed else { return snapshot }
+        var shifted = snapshot
+        shifted.elapsed = elapsed + offset / 1000
+        return shifted
+    }
 }
 
 // MARK: - LRC
@@ -246,9 +258,11 @@ enum LRCLIB {
             return .unavailable("LRCLIB needs a title and artist, and \(snapshot.appName) didn't provide both.")
         }
         do {
+            // A server error on the exact match (LRCLIB's /get sometimes answers 503) shouldn't sink the lookup:
+            // search may still work, and only a failure there is reported.
             if let album = snapshot.album, let duration = snapshot.duration,
-               let record: Record = try await fetch("get", ["track_name": title, "artist_name": artist, "album_name": album,
-                                                            "duration": String(Int(duration.rounded()))]),
+               let record: Record = try? await fetch("get", ["track_name": title, "artist_name": artist, "album_name": album,
+                                                             "duration": String(Int(duration.rounded()))]),
                let state = state(record) {
                 return state
             }
@@ -313,7 +327,9 @@ final class LyricsService {
     init(store: SettingsStore, session: MusicSessionManager) {
         self.store = store
         self.session = session
+        session.lyrics.offset = store.settings.lyricsOffset
         store.observe { [weak self] old, new in
+            if old.lyricsOffset != new.lyricsOffset { session.lyrics.offset = new.lyricsOffset }
             guard let self, old.lyricsWanted != new.lyricsWanted || old.lyricsOnline != new.lyricsOnline else { return }
             if old.lyricsOnline != new.lyricsOnline { self.cache.removeAll() }
             self.key = nil
@@ -441,7 +457,7 @@ struct CurrentLyricLine: View {
 
     var body: some View {
         if case .synced(let lines, _) = session.lyrics.state, let current = session.current {
-            FollowingLyrics(lines: lines, playback: current) { i in
+            FollowingLyrics(lines: lines, playback: session.lyrics.playback(current)) { i in
                 LineText(text: i.map { lines[$0].text } ?? "", font: font)
             }
         }
@@ -542,7 +558,8 @@ private struct LyricsBody: View {
         switch session.lyrics.state {
         case .synced(let lines, _):
             if let current = session.current {
-                SyncedLyrics(lines: lines, playback: current, settings: settings, artwork: session.artworkColor, reduceMotion: reduceMotion)
+                SyncedLyrics(lines: lines, playback: session.lyrics.playback(current), settings: settings, artwork: session.artworkColor,
+                             reduceMotion: reduceMotion)
             }
         case .plain(let text, _):
             ScrollView(showsIndicators: false) {

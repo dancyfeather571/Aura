@@ -46,6 +46,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
     private var menuBar: MenuBarController?
     private var notch: NotchController?
     private var lyrics: LyricsService?
+    private var edgeLyrics: EdgeLyricsController?
     private var notifications: SongNotificationController?
 
     func start() {
@@ -72,6 +73,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         }, toggleMiniPlayer: { [weak self] in self?.toggleMiniPlayer() })
         notch = NotchController(store: settings, session: session)
         lyrics = LyricsService(store: settings, session: session)
+        edgeLyrics = EdgeLyricsController(store: settings, session: session)
+        edgeLyrics?.openSettings = { [weak self] in
+            UserDefaults.standard.set(SettingsPane.edgeLyrics.rawValue, forKey: SettingsPane.storageKey)
+            self?.openSettings()
+        }
         notifications = SongNotificationController(store: settings, session: session, notch: notch)
         shortcuts.action = { [weak self] in self?.toggleWidgets() }
         shortcuts.register(settings.settings.shortcutEnabled ? settings.settings.shortcut : nil)
@@ -103,6 +109,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         widgetsHidden.toggle()
         widgets.forEach { $0.globallyHidden = widgetsHidden }
         notch?.hidden = widgetsHidden
+        edgeLyrics?.globallyHidden = widgetsHidden
     }
 
     /// Shows the Mini Player (also un-hiding widgets hidden by the shortcut), or hides it if it is already showing.

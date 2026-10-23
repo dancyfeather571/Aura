@@ -1,0 +1,199 @@
+import AppKit
+import XCTest
+@testable import Auralis
+
+final class EdgeLyricsTests: XCTestCase {
+    // MARK: Layout
+
+    /// A main display, and a second one to its left at negative x, with a Dock-shortened visible area.
+    private let main = CGRect(x: 0, y: 0, width: 1470, height: 923)
+    private let secondary = CGRect(x: -1920, y: 120, width: 1920, height: 1040)
+
+    func testBannerSitsAgainstTheChosenEdgeOfEachDisplay() {
+        var e = EdgeLyricsSettings()
+        for visible in [main, secondary] {
+            e.edge = .right
+            let right = EdgeLayout.windowFrame(e, visible: visible)
+            XCTAssertEqual(right.maxX, visible.maxX, "flush with the right edge, so the banner leaves exactly there")
+            XCTAssertEqual(right.width, e.width + EdgeLayout.inset)
+            XCTAssertTrue(visible.contains(right))
+            e.edge = .left
+            let left = EdgeLayout.windowFrame(e, visible: visible)
+            XCTAssertEqual(left.minX, visible.minX)
+            XCTAssertTrue(visible.contains(left))
+            let handle = EdgeLayout.handleFrame(e, visible: visible)
+            XCTAssertEqual(handle.minX, visible.minX)
+            XCTAssertEqual(handle.midY, left.midY, accuracy: 1, "the handle stays level with the banner")
+        }
+    }
+
+    func testVerticalPositionAndOversizedBannersStayOnScreen() {
+        var e = EdgeLyricsSettings()
+        e.verticalPosition = 0
+        XCTAssertEqual(EdgeLayout.windowFrame(e, visible: main).minY, main.minY + EdgeLayout.inset)
+        e.verticalPosition = 1
+        XCTAssertEqual(EdgeLayout.windowFrame(e, visible: main).maxY, main.maxY - EdgeLayout.inset, accuracy: 1)
+        e.width = 5000
+        e.height = 5000
+        let small = CGRect(x: 0, y: 0, width: 400, height: 300)
+        XCTAssertTrue(small.contains(EdgeLayout.windowFrame(e, visible: small)))
+        XCTAssertEqual(EdgeLayout.travel(e, visible: small), 400 - EdgeLayout.inset, "slides exactly past the edge")
+    }
+
+    func testDisconnectedDisplayFallsBackToTheMainOne() {
+        let screens = NSScreen.screens
+        guard let first = screens.first else { return }
+        XCTAssertEqual(EdgeLayout.screen(for: 0, in: screens), first)
+        XCTAssertEqual(EdgeLayout.screen(for: 999_999, in: screens), first)
+        if let other = screens.dropFirst().first {
+            XCTAssertEqual(EdgeLayout.screen(for: ScreenGeometry.id(of: other), in: screens), other)
+        }
+    }
+
+    // MARK: Swipe physics
+
+    func testSwipingTowardTheEdgeHidesAndInwardShows() {
+        var right = EdgeSwipe(edge: .right, travel: 330, offset: 0)
+        right.move(200, at: 0)
+        right.move(10, at: 0.2)
+        XCTAssertEqual(right.offset, 210)
+        XCTAssertTrue(right.endsHidden, "past halfway, slow: hides")
+        var left = EdgeSwipe(edge: .left, travel: 330, offset: 0)
+        left.move(-200, at: 0)
+        XCTAssertEqual(left.offset, 200, "on the left edge, fingers moving left hide it")
+        var reveal = EdgeSwipe(edge: .right, travel: 330, offset: 330)
+        reveal.move(-250, at: 0)
+        reveal.move(-5, at: 0.3)
+        XCTAssertFalse(reveal.endsHidden)
+    }
+
+    func testFlicksDecideByDirectionAndOverpullResists() {
+        var flick = EdgeSwipe(edge: .right, travel: 330, offset: 0)
+        flick.move(10, at: 0)
+        flick.move(30, at: 0.02)
+        flick.move(30, at: 0.04)
+        XCTAssertGreaterThan(flick.velocity, EdgeSwipe.flick)
+        XCTAssertTrue(flick.endsHidden, "a quick short flick toward the edge still hides")
+        var back = EdgeSwipe(edge: .left, travel: 330, offset: 300)
+        back.move(10, at: 0)
+        back.move(40, at: 0.02)
+        back.move(40, at: 0.04)
+        XCTAssertFalse(back.endsHidden, "a quick inward flick shows, even from almost hidden")
+        var pull = EdgeSwipe(edge: .right, travel: 330, offset: 0)
+        pull.move(-40, at: 0)
+        XCTAssertEqual(pull.offset, -10, "pulling further in moves a quarter as far")
+        pull.move(-400, at: 0.1)
+        XCTAssertEqual(pull.offset, -EdgeSwipe.overpull, "and stops")
+    }
+
+    // MARK: Real events through the window
+
+    private func controller(_ configure: (inout EdgeLyricsSettings) -> Void = { _ in }) -> (EdgeLyricsController, SettingsStore) {
+        let defaults = UserDefaults(suiteName: "EdgeLyricsTests.\(UUID())")!
+        let store = SettingsStore(defaults: defaults)
+        store.settings.edgeLyrics.enabled = true
+        configure(&store.settings.edgeLyrics)
+        return (EdgeLyricsController(store: store, session: MusicSessionManager(providers: [])), store)
+    }
+
+    /// A trackpad scroll event, built the way the trackpad driver delivers one: continuous, with a phase.
+    private func scroll(fingerDX: Double, dy: Double = 0, phase: Int64) -> NSEvent {
+        let probe = NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0)!)!
+        // Natural scrolling: deltas follow the fingers; otherwise they're reversed.
+        let dx = probe.isDirectionInvertedFromDevice ? fingerDX : -fingerDX
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0)!
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: dy)
+        event.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: dx)
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: dy)
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: dx)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        return NSEvent(cgEvent: event)!
+    }
+
+    private func swipe(_ host: NSView, fingerDX: Double, dy: Double = 0) {
+        host.scrollWheel(with: scroll(fingerDX: 0, phase: 1)) // began
+        for _ in 0..<10 { host.scrollWheel(with: scroll(fingerDX: fingerDX / 10, dy: dy / 10, phase: 2)) } // changed
+        host.scrollWheel(with: scroll(fingerDX: 0, phase: 4)) // ended
+    }
+
+    func testTrackpadSwipeHidesAndRevealsOnTheRightEdge() {
+        let (edge, store) = controller { $0.edge = .right }
+        let event = scroll(fingerDX: 5, phase: 2)
+        XCTAssertTrue(event.hasPreciseScrollingDeltas)
+        XCTAssertEqual(EdgeSwipe.fingerDX(event), 5, accuracy: 0.01)
+        swipe(edge.host, fingerDX: 300)
+        XCTAssertTrue(store.settings.edgeLyrics.hidden, "swiping right over a right-edge banner hides it")
+        XCTAssertEqual(edge.model.offset, edge.model.travel)
+        swipe(edge.host, fingerDX: -300)
+        XCTAssertFalse(store.settings.edgeLyrics.hidden, "swiping inward over the handle reveals it")
+        XCTAssertEqual(edge.model.offset, 0)
+    }
+
+    func testTrackpadSwipeOnTheLeftEdgeIsMirrored() {
+        let (edge, store) = controller { $0.edge = .left }
+        swipe(edge.host, fingerDX: 300)
+        XCTAssertFalse(store.settings.edgeLyrics.hidden, "swiping right (inward) on the left edge doesn't hide it")
+        swipe(edge.host, fingerDX: -300)
+        XCTAssertTrue(store.settings.edgeLyrics.hidden)
+    }
+
+    func testVerticalScrollsAndShortSwipesLeaveItAlone() {
+        let (edge, store) = controller()
+        swipe(edge.host, fingerDX: 20, dy: 200)
+        XCTAssertFalse(store.settings.edgeLyrics.hidden, "a vertical scroll isn't a swipe")
+        XCTAssertEqual(edge.model.offset, 0)
+        swipe(edge.host, fingerDX: 60)
+        XCTAssertFalse(store.settings.edgeLyrics.hidden, "a short slow swipe springs back")
+        let (off, offStore) = controller { $0.gestures = false }
+        swipe(off.host, fingerDX: 300)
+        XCTAssertFalse(offStore.settings.edgeLyrics.hidden, "gestures off")
+    }
+
+    func testHiddenStateCollapsesToTheHandleAndRestoresAfterRestart() {
+        let (edge, store) = controller()
+        swipe(edge.host, fingerDX: 300)
+        RunLoop.main.run(until: Date() + 1.5)
+        XCTAssertTrue(edge.model.collapsed, "settled hidden: only the handle remains")
+        XCTAssertEqual(edge.panel.frame.size, EdgeLayout.handle)
+        // Restart with the same saved settings.
+        let restarted = EdgeLyricsController(store: store, session: MusicSessionManager(providers: []))
+        XCTAssertTrue(restarted.model.collapsed)
+        XCTAssertEqual(restarted.panel.frame.size, EdgeLayout.handle)
+        // A click on the handle brings it back.
+        restarted.host.mouseDown(with: NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                          windowNumber: restarted.panel.windowNumber, context: nil,
+                                                          eventNumber: 0, clickCount: 1, pressure: 1)!)
+        XCTAssertFalse(store.settings.edgeLyrics.hidden)
+        XCTAssertFalse(restarted.model.collapsed)
+        XCTAssertEqual(restarted.panel.frame.width, store.settings.edgeLyrics.width + EdgeLayout.inset)
+    }
+
+    func testOnlyPlayingTimedLyricsCountAsActivity() {
+        let playing = PlaybackSnapshot(provider: .appleMusic, appName: "Music", title: "T", artist: nil, album: nil, isPlaying: true,
+                                       duration: 100, elapsed: 1)
+        var paused = playing
+        paused.isPlaying = false
+        let synced = LyricsState.synced([LyricLine(time: 0, text: "a")], source: "x")
+        XCTAssertTrue(EdgeLyricsController.isActive(playing, synced))
+        XCTAssertFalse(EdgeLyricsController.isActive(paused, synced))
+        XCTAssertFalse(EdgeLyricsController.isActive(playing, .plain("a", source: "x")))
+        XCTAssertFalse(EdgeLyricsController.isActive(nil, synced))
+        XCTAssertTrue(EdgeLyricsController.isActive(playing, .loading), "a slow lookup isn't inactivity")
+        XCTAssertFalse(EdgeLyricsController.isActive(paused, .loading))
+    }
+
+    func testSavedEdgeSettingsComeBackAndOlderSavesGetDefaults() {
+        let partial = Settings.decode(try! JSONSerialization.data(withJSONObject: ["edgeLyrics": ["edge": "left", "width": 400]]))
+        XCTAssertEqual(partial.edgeLyrics.edge, .left)
+        XCTAssertEqual(partial.edgeLyrics.width, 400)
+        XCTAssertEqual(partial.edgeLyrics.height, EdgeLyricsSettings().height, "keys it didn't have get defaults")
+        var s = Settings()
+        s.edgeLyrics = EdgeLyricsSettings(enabled: true, edge: .left, displayID: 7, width: 280, height: 90, cornerRadius: 12,
+                                          verticalPosition: 0.3, backgroundOpacity: 0.5, blur: false, fontSize: 20, weight: .heavy,
+                                          showArtwork: false, showNext: false, alwaysOnTop: false, gestures: false, autoHide: false,
+                                          autoHideDelay: 45, hidden: true)
+        XCTAssertEqual(Settings.decode(try! JSONEncoder().encode(s)).edgeLyrics, s.edgeLyrics)
+        XCTAssertTrue(s.lyricsWanted, "Edge Lyrics alone is enough to look lyrics up")
+    }
+}

@@ -82,6 +82,11 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(cursor.index, 0, "a seek back while paused too")
         RunLoop.main.run(until: Date() + 0.6)
         XCTAssertEqual(cursor.index, 0, "and stays put while paused")
+        let next = [LyricLine(time: 50, text: "x"), LyricLine(time: 51, text: "y")]
+        cursor.follow(next, playing(at: 50.5))
+        XCTAssertEqual(cursor.index, 0, "a new track starts over on its own lines")
+        cursor.follow(next, nil)
+        XCTAssertNil(cursor.index, "and nothing playing shows nothing")
     }
 
     func testLRCLIBPrefersTimedLyricsWithAMatchingLength() {

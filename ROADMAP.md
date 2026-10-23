@@ -95,6 +95,18 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   for the same app triggers an immediate re-read, and while timed lyrics are shown the player is re-read every 2 s
   (~0.3% of a core in Music). AppleScript positions are stamped mid-call, not after the reply and artwork fetch.
   After: lines light 11-29 ms after they start, a seek shows in ~0.7 s.
+- **Vocal pacing.** Progressive illumination only ever crosses a word over its own timed duration (word start to end
+  stamp, else to the next word), so held words fill slowly and pauses aren't filled. Line-timed lyrics (LRCLIB) light
+  the whole line: the estimated line sweep was removed because it looked like word timing it didn't have. Held notes
+  swell slightly with a glow that follows the note; no pulsing. Smoothness changes edge softness and easing only.
+  The lyric offset is applied once, in `LyricsModel.playback`, so every display shifts identically.
+- **Edge Lyrics.** A non-activating panel whose frame is only the banner (plus a 10 pt gap) or, hidden, a 44 pt handle
+  strip; the slide happens inside it, so it's clipped at the display edge and never shows on a neighboring display.
+  Two-finger swipes are trackpad scroll events with phases (no Accessibility/Input Monitoring). Two findings from
+  live testing: the window must set `ignoresMouseEvents = false` and hit-test its whole frame, or the rest of a swipe
+  falls through to the app below once the banner slides out from under the pointer; and macOS delivers no scroll
+  events to app windows within ~16 pt of a screen edge, so the handle sits just inside that. Lines come from the same
+  `FollowingLyrics` cursor and `LyricLineView`; when hidden, the banner isn't rendered at all.
 - **Animated lyrics.** Word or syllable timing comes only from enhanced LRC (`<mm:ss.xx>` stamps), mostly local `.lrc`
   files; LRCLIB is line-timed. Line-timed lyrics light a whole line, or sweep at an estimated ~13 characters/s when
   the user opts in, and the window labels "word timing" or "line timing" so nothing is passed off as following the

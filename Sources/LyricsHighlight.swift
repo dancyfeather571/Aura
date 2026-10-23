@@ -22,10 +22,10 @@ struct LyricLook: Equatable {
     var glow: Double
     var scale: Bool
     var animation: LyricAnimation
-    /// Sweep line-timed lyrics too, paced by an estimate rather than the voice.
-    var estimate: Bool
-    /// Held notes swell, glow and pulse (word timing with end times only).
+    /// Held notes swell a little while their glow follows the voice (word timing with end times only).
     var sustain: Bool
+    /// 0...1: how soft the highlight's edge is and how gently lines and words ease in and out. Never moves timing.
+    var smoothness: Double
 
     init(_ s: Settings, artwork: NSColor?, reduceMotion: Bool) {
         size = s.lyricsFontSize
@@ -38,11 +38,13 @@ struct LyricLook: Equatable {
         case .systemAccent: color = SystemAccent.shared.color
         case .custom: color = NSColor(hex: s.lyricsHex)
         }
+        // macOS's Reduce Motion, or Auralis's own lyric setting.
+        let still = reduceMotion || s.lyricsReduceMotion
         glow = s.lyricsGlow
-        scale = s.lyricsScale && !reduceMotion
-        animation = reduceMotion ? .still : s.lyricsAnimation
-        estimate = s.lyricsEstimateSweep
-        sustain = s.lyricsSustain && !reduceMotion
+        scale = s.lyricsScale && !still
+        animation = still ? .still : s.lyricsAnimation
+        sustain = s.lyricsSustain && !still
+        smoothness = min(max(s.lyricsSmoothness, 0), 1)
     }
 
     var font: NSFont {
@@ -114,10 +116,8 @@ final class LyricTextLayout {
 
 // MARK: - Timing
 
-/// The highlight's progress through a line as (time, distance along the rows) points, turned into per-row keyframes.
+/// When each word is sung, from the lyrics' own word timing.
 enum LyricSweep {
-    typealias Point = (time: TimeInterval, offset: CGFloat)
-
     /// Last words without an end stamp hold at most this long, so a gap before the next line isn't one slow word.
     static let lastWordHold: TimeInterval = 1.5
 
@@ -138,34 +138,6 @@ enum LyricSweep {
     /// A note sung longer than its letters need: at least 0.9 s, and 0.15 s a letter for longer words.
     // ponytail: a fixed threshold; Apple-style TTML ends (median syllable ~0.2 s, held ones 1-4 s) fit it well.
     static func isHeld(_ duration: TimeInterval, letters: Int) -> Bool { duration >= max(0.9, Double(letters) * 0.15) }
-
-    /// Line timing only: an even sweep at a typical singing pace, never past the next line. An estimate, labeled as one.
-    // ponytail: ~13 characters a second is a guess at sung pace; real word stamps replace it whenever a file has them.
-    static func estimated(_ line: LyricLine, next: TimeInterval?, length: CGFloat) -> [Point] {
-        var duration = max(1.2, Double(line.text.count) * 0.075)
-        if let next { duration = min(duration, max(0.3, (next - line.time) * 0.9)) }
-        return [(line.time, 0), (line.time + duration, length)]
-    }
-
-    /// For each row, how far into it the highlight has reached (0...width) at each key time. Points where the path
-    /// crosses a row boundary are added so linear interpolation stays exact within every row.
-    static func keyframes(_ path: [Point], rows: [(start: CGFloat, width: CGFloat)]) -> (times: [TimeInterval], values: [[CGFloat]]) {
-        var points: [Point] = []
-        var reached: CGFloat = 0
-        for point in path.sorted(by: { $0.time < $1.time }) {
-            let offset = max(point.offset, reached) // never runs backward
-            if let last = points.last, offset > last.offset {
-                for row in rows where row.start > last.offset && row.start < offset {
-                    let share = Double((row.start - last.offset) / (offset - last.offset))
-                    points.append((last.time + (point.time - last.time) * share, row.start))
-                }
-            }
-            points.append((point.time, offset))
-            reached = offset
-        }
-        let values = rows.map { row in points.map { min(max($0.offset - row.start, 0), row.width) } }
-        return (points.map(\.time), values)
-    }
 }
 
 /// One word's highlight: where it sits in the text, when it's sung, and whether it's a held note.
@@ -203,13 +175,12 @@ struct LyricLineView: NSViewRepresentable, Equatable {
 
 
 final class LyricLineLayerView: NSView {
-    /// One row of the sung highlight, for lines without word timing: glow under bright text, revealed by its own
-    /// gradient mask so a row's glow is never clipped by, or shown through, another row's mask.
+    /// One row of a line without word timing (or with progressive illumination off): glow under bright text, lit as
+    /// a whole. Line timing says when the line starts, not when each word does, so nothing sweeps across it.
     private struct LitRow {
         let layer = CALayer()
         let glow = CALayer()
         let fill = CALayer()
-        let mask = CAGradientLayer()
     }
 
     /// One word of a word-timed line: its own dimmed and bright copies, so a held note can swell without the line
@@ -217,12 +188,11 @@ final class LyricLineLayerView: NSView {
     private struct LitWord {
         let layer = CALayer()
         let dim = CALayer()
-        /// Glow, fill and a held note's extra glow, revealed by `mask`.
+        /// Glow, fill and the extra glow of the word being sung, revealed by `mask` as the word is sung.
         let bright = CALayer()
         let glow = CALayer()
         let fill = CALayer()
         let boost = CALayer()
-        let pulse = CALayer()
         let mask = CAGradientLayer()
     }
 
@@ -300,7 +270,9 @@ final class LyricLineLayerView: NSView {
     /// Room around the text for the glow.
     private var pad: CGFloat { ceil((look?.size ?? 17) * 0.7) }
     /// The soft leading edge of the highlight.
-    private var edge: CGFloat { ceil((look?.size ?? 17) * 0.8) }
+    private var edge: CGFloat { ceil((look?.size ?? 17) * CGFloat(0.35 + 0.9 * (look?.smoothness ?? 0.5))) }
+    /// Easing scaled by smoothness: `base` seconds at the default, from about half to one and a half times that.
+    private func ease(_ base: Double) -> Double { base * (0.5 + (look?.smoothness ?? 0.5)) }
 
     /// Word by word (and held notes) when the line has word timing and the style is Sweep; otherwise by row.
     private var byWord: Bool {
@@ -416,11 +388,8 @@ final class LyricLineLayerView: NSView {
 
     private func buildRows(_ layout: LyricTextLayout, bright: CGColor, scale: CGFloat) {
         guard let look else { return }
-        let sweeps = look.animation == .sweep && look.estimate && !line.text.isEmpty
-        let keyframes = sweeps ? LyricSweep.keyframes(LyricSweep.estimated(line, next: next, length: layout.length),
-                                                      rows: layout.rows.map { ($0.start, $0.width) }) : nil
         rows = layout.rows.indices.map { i in
-            let row = LitRow(), text = layout.rows[i]
+            let row = LitRow()
             for layer in [row.layer, row.glow, row.fill] { layer.actions = Self.still }
             // Row i's band, plus the glow's room above and below.
             row.layer.frame = CGRect(x: 0, y: layout.size.height - CGFloat(i + 1) * layout.rowHeight, width: stage.bounds.width,
@@ -433,15 +402,6 @@ final class LyricLineLayerView: NSView {
                 layer.frame = row.layer.bounds
                 layer.contentsScale = scale
                 row.layer.addSublayer(layer)
-            }
-            if let keyframes, let first = keyframes.times.first, let last = keyframes.times.last {
-                gradient(row.mask, width: text.width, height: row.layer.bounds.height)
-                row.mask.position.x = maskX(0, x: text.x, width: text.width)
-                let sweep = timed(CAKeyframeAnimation(keyPath: "position.x"), at: first, duration: last - first)
-                sweep.values = keyframes.values[i].map { maskX($0, x: text.x, width: text.width) }
-                sweep.keyTimes = keyframes.times.map { NSNumber(value: ($0 - first) / max(last - first, 0.01)) }
-                row.mask.add(sweep, forKey: "sweep")
-                row.layer.mask = row.mask
             }
             stage.addSublayer(row.layer)
             return row
@@ -462,7 +422,7 @@ final class LyricLineLayerView: NSView {
             let from = min(max(CTLineGetOffsetForStringIndex(row.line, note.range.lowerBound, nil), 0), row.width)
             let to = min(max(CTLineGetOffsetForStringIndex(row.line, upper, nil), from), row.width)
             let word = LitWord()
-            for layer in [word.layer, word.dim, word.bright, word.glow, word.fill, word.boost, word.pulse] { layer.actions = Self.still }
+            for layer in [word.layer, word.dim, word.bright, word.glow, word.fill, word.boost] { layer.actions = Self.still }
             word.layer.frame = CGRect(x: row.x + from, y: layout.size.height - CGFloat(r + 1) * layout.rowHeight,
                                       width: to - from + pad * 2, height: layout.rowHeight + pad * 2)
             // Swells from the middle of the letters, a little below center so it rises off the baseline.
@@ -476,12 +436,11 @@ final class LyricLineLayerView: NSView {
             word.fill.contents = fill
             word.glow.contents = glow
             word.glow.opacity = Float(min(1, look.glow * 1.25))
-            word.pulse.contents = glow
-            for layer in [word.dim, word.bright, word.glow, word.fill, word.boost, word.pulse] {
+            word.boost.contents = glow
+            for layer in [word.dim, word.bright, word.glow, word.fill, word.boost] {
                 layer.frame = word.layer.bounds
                 layer.contentsScale = scale
             }
-            word.boost.addSublayer(word.pulse)
             for layer in [word.glow, word.boost, word.fill] { word.bright.addSublayer(layer) }
             for layer in [word.dim, word.bright] { word.layer.addSublayer(layer) }
             gradient(word.mask, width: to - from, height: word.layer.bounds.height)
@@ -492,41 +451,38 @@ final class LyricLineLayerView: NSView {
             word.mask.position.x = maskX(0, x: 0, width: to - from)
             word.mask.add(sweep, forKey: "sweep")
             word.boost.opacity = 0
-            if note.held && look.sustain { sustain(word, note) }
+            emphasize(word, note)
             stage.addSublayer(word.layer)
             return word
         }
     }
 
-    /// A held note: swells and lifts a little over the note, its glow builds and gently pulses, then it settles back
-    /// once the voice leaves it.
-    private func sustain(_ word: LitWord, _ note: LyricNote) {
+    /// The word being sung glows a little brighter from its start to its end, then lets go. A held note (one the
+    /// lyrics give a long end time) also swells and lifts slightly for as long as it's held, and settles once the
+    /// voice leaves it. The fill itself is the sweep: it crosses the word over exactly the word's duration, so a
+    /// stretched "gooooo" fills slowly instead of pulsing.
+    private func emphasize(_ word: LitWord, _ note: LyricNote) {
         guard let look else { return }
-        let duration = note.end - note.start, settle = 0.45
+        let duration = max(note.end - note.start, 0.01), settle = ease(0.4)
         let total = duration + settle
-        let grow = 1 + min(0.09, 0.035 + 0.015 * duration)
-        let lift = look.size * 0.08
-        var held = CATransform3DMakeTranslation(0, lift, 0)
-        held = CATransform3DScale(held, grow, grow, 1)
+        let held = note.held && look.sustain
+        if look.glow > 0 {
+            let rise = min(ease(0.12), duration / 3)
+            let peak = held ? min(1, look.glow * 1.4) : min(0.6, look.glow * 0.8)
+            let glow = timed(CAKeyframeAnimation(keyPath: "opacity"), at: note.start, duration: total)
+            glow.values = [0, peak, peak, 0]
+            glow.keyTimes = [0, NSNumber(value: rise / total), NSNumber(value: duration / total), 1]
+            word.boost.add(glow, forKey: "current")
+        }
+        guard held else { return }
+        let grow = 1 + min(0.08, 0.03 + 0.012 * duration)
+        var raised = CATransform3DMakeTranslation(0, look.size * 0.07, 0)
+        raised = CATransform3DScale(raised, grow, grow, 1)
         let swell = timed(CAKeyframeAnimation(keyPath: "transform"), at: note.start, duration: total)
-        swell.values = [CATransform3DIdentity, held, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
+        swell.values = [CATransform3DIdentity, raised, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
         swell.keyTimes = [0, NSNumber(value: duration / total), 1]
         swell.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
         word.layer.add(swell, forKey: "hold")
-        guard look.glow > 0 else { return }
-        let rise = min(0.3, duration / 3)
-        let glow = timed(CAKeyframeAnimation(keyPath: "opacity"), at: note.start, duration: total)
-        let peak = min(1, look.glow * 1.4)
-        glow.values = [0, peak, peak, 0]
-        glow.keyTimes = [0, NSNumber(value: rise / total), NSNumber(value: duration / total), 1]
-        word.boost.add(glow, forKey: "hold")
-        let pulse = timed(CABasicAnimation(keyPath: "opacity"), at: note.start + rise, duration: 0.42)
-        pulse.fromValue = 1
-        pulse.toValue = 0.55
-        pulse.autoreverses = true
-        pulse.repeatDuration = max(duration - rise, 0)
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        word.pulse.add(pulse, forKey: "pulse")
     }
 
     // MARK: Playback
@@ -551,7 +507,7 @@ final class LyricLineLayerView: NSView {
         guard lit.opacity != opacity || base.opacity != baseOpacity || content.transform.m11 != scale else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
-        CATransaction.setAnimationDuration(opacity > 0 ? 0.3 : 0.5)
+        CATransaction.setAnimationDuration(opacity > 0 ? ease(0.3) : ease(0.5))
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
         if opacity == 0 {
             // Once faded out, a line no longer sung gives back its bright layers; they're rebuilt if it returns.

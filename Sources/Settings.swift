@@ -116,6 +116,40 @@ struct Shortcut: Codable, Equatable {
     static let `default` = Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥M")
 }
 
+enum ScreenEdge: String, Codable, CaseIterable { case left, right }
+
+/// The Edge Lyrics banner: the current lyric line against the left or right edge of a screen, swiped away and back.
+struct EdgeLyricsSettings: Codable, Equatable {
+    var enabled = false
+    var edge = ScreenEdge.right
+    /// 0 = the main display; otherwise that display while connected, falling back to the main one.
+    var displayID: UInt32 = 0
+    var width = 320.0
+    var height = 120.0
+    var cornerRadius = 22.0
+    /// Where the banner's middle sits in the screen's usable height: 0 = bottom, 1 = top.
+    var verticalPosition = 0.62
+    var backgroundOpacity = 0.85
+    var blur = true
+    var fontSize = 17.0
+    var weight = LyricWeight.bold
+    var showArtwork = true
+    var showNext = true
+    var alwaysOnTop = true
+    var gestures = true
+    /// Slide away once nothing has played for `autoHideDelay` seconds; back when timed lyrics play again.
+    var autoHide = true
+    var autoHideDelay = 20.0
+    /// Swiped (or clicked) away by the user; kept across restarts.
+    var hidden = false
+
+    static let widthRange = 200.0...560.0
+    static let heightRange = 64.0...320.0
+    static let cornerRange = 0.0...40.0
+    static let fontRange = 12.0...32.0
+    static let autoHideRange = 5.0...120.0
+}
+
 struct WidgetWindowSettings: Codable, Equatable {
     var enabled = true
     var layer = WindowLayer.floating
@@ -254,8 +288,13 @@ struct Settings: Codable, Equatable {
     var lyricsInNotch = false
     // Lyrics Window look
     var lyricsAnimation = LyricAnimation.sweep
-    /// Line-timed lyrics normally light a whole line at once; on, they sweep at an estimated pace instead.
-    var lyricsEstimateSweep = false
+    /// Shifts when every lyric display shows each line and word, in milliseconds; positive shows them earlier.
+    /// Applied when displaying, never to the stored lyrics.
+    var lyricsOffset = 0.0
+    /// How soft the highlight's edge is and how gently it eases (0...1); never changes timing.
+    var lyricsSmoothness = 0.5
+    /// A still highlight in every lyric display, as with macOS's Reduce Motion.
+    var lyricsReduceMotion = false
     /// 0 = no glow.
     var lyricsGlow = 0.5
     var lyricsScale = true
@@ -267,6 +306,9 @@ struct Settings: Codable, Equatable {
     /// `nil` follows Appearance's font.
     var lyricsFont: FontStyle?
     var lyricsAlignment = LyricAlignment.leading
+
+    // Edge Lyrics
+    var edgeLyrics = EdgeLyricsSettings()
 
     // Song notifications
     var notifyEnabled = false
@@ -301,6 +343,7 @@ struct Settings: Codable, Equatable {
     static let lyricsHeightRange = 160.0...900.0
     static let lyricsFontRange = 12.0...30.0
     static let notifyDurationRange = 1.0...5.0
+    static let lyricsOffsetRange = -2000.0...2000.0
     static let notchWingRange = 40.0...200.0
     static let notchExtraHeightRange = 0.0...16.0
     static let notchExpandedWidthRange = 320.0...560.0
@@ -310,7 +353,7 @@ struct Settings: Codable, Equatable {
     static let menuPlayerWidthRange = 80.0...400.0
 
     /// Lyrics are only looked up while something shows them.
-    var lyricsWanted: Bool { lyricsWindow.enabled || lyricsInMiniPlayer || lyricsInNotch }
+    var lyricsWanted: Bool { lyricsWindow.enabled || lyricsInMiniPlayer || lyricsInNotch || edgeLyrics.enabled }
 
     /// The buttons a surface shows: none unless the feature and that surface are both on.
     func secondary(_ surface: Bool) -> SecondaryButtons {

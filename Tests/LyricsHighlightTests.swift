@@ -81,23 +81,6 @@ final class LyricsHighlightTests: XCTestCase {
                                         duration: nil, elapsed: nil, rate: 0).rate, 1, "paused sources report 0")
     }
 
-    func testKeyframesSplitAtRowBoundariesAndClampPerRow() {
-        // Two rows, 100 and 50 wide; the path runs 0→150 over 3 s.
-        let k = LyricSweep.keyframes([(0, 0), (3, 150)], rows: [(0, 100), (100, 50)])
-        XCTAssertEqual(k.times, [0, 2, 3])
-        XCTAssertEqual(k.values[0], [0, 100, 100])
-        XCTAssertEqual(k.values[1], [0, 0, 50])
-        let backward = LyricSweep.keyframes([(0, 0), (1, 80), (2, 40)], rows: [(0, 100)])
-        XCTAssertEqual(backward.values[0], [0, 80, 80], "never runs backward")
-    }
-
-    func testEstimatedSweepNeverRunsIntoTheNextLine() {
-        let line = LyricLine(time: 10, text: String(repeating: "word ", count: 20))
-        XCTAssertEqual(LyricSweep.estimated(line, next: 13, length: 300).last!.time, 12.7, accuracy: 0.001)
-        XCTAssertEqual(LyricSweep.estimated(line, next: nil, length: 300).last!.offset, 300)
-        XCTAssertEqual(LyricSweep.estimated(LyricLine(time: 0, text: "Hi"), next: 60, length: 20).last!.time, 1.2, "short lines still glide")
-    }
-
     func testLayoutWrapsAndMeasuresAlongThePath() {
         let text = "A long lyric line that has to wrap onto several rows here"
         let layout = LyricTextLayout(text: text, font: look.font, width: 160, centered: true)
@@ -110,10 +93,16 @@ final class LyricsHighlightTests: XCTestCase {
     }
 
     func testOlderPreferencesKeepTheirValuesAndGainDefaults() {
-        let s = Settings.decode(try! JSONSerialization.data(withJSONObject: ["lyricsFontSize": 24, "theme": "light", "fontStyle": "serif"]))
-        XCTAssertEqual(s.lyricsFontSize, 24)
+        // An older save, including a key since removed (the estimated line sweep).
+        let s = Settings.decode(try! JSONSerialization.data(withJSONObject: ["lyricsFontSize": 24, "theme": "light", "fontStyle": "serif",
+                                                                              "lyricsEstimateSweep": true]))
+        XCTAssertEqual(s.lyricsFontSize, 24, "kept, not reset")
+        XCTAssertEqual(s.theme, .light)
         XCTAssertEqual(s.lyricsAnimation, .sweep)
-        XCTAssertFalse(s.lyricsEstimateSweep, "line timing isn't swept unless asked")
+        XCTAssertEqual(s.lyricsOffset, 0)
+        XCTAssertEqual(s.lyricsSmoothness, 0.5)
+        XCTAssertFalse(s.lyricsReduceMotion)
+        XCTAssertFalse(s.edgeLyrics.enabled)
         XCTAssertNil(s.lyricsFont)
         XCTAssertEqual(LyricLook(s, artwork: nil, reduceMotion: false).design, .serif, "follows Appearance's font by default")
         var stored = Settings()
@@ -128,6 +117,39 @@ final class LyricsHighlightTests: XCTestCase {
         let still = LyricLook(s, artwork: nil, reduceMotion: true)
         XCTAssertEqual(still.animation, .still)
         XCTAssertFalse(still.scale)
+        XCTAssertFalse(still.sustain)
+        s.lyricsReduceMotion = true
+        let own = LyricLook(s, artwork: nil, reduceMotion: false)
+        XCTAssertEqual(own.animation, .still, "Auralis's own setting works like macOS's")
+        XCTAssertFalse(own.scale)
+    }
+
+    func testSmoothnessNeverMovesTiming() throws {
+        let line = LRC.parse("[00:10.00]<00:10.00>Every<00:10.40> <00:10.50>word<00:11.00>")[0]
+        func begins(_ smoothness: Double) throws -> [CFTimeInterval] {
+            var s = Settings()
+            s.lyricsSmoothness = smoothness
+            let stage = lineView(line, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 10, playing: false)).stage
+            return try XCTUnwrap(stage.sublayers).compactMap { $0.sublayers?.last?.mask?.animation(forKey: "sweep") }
+                .flatMap { [$0.beginTime, $0.duration] }.map { ($0 * 1000).rounded() / 1000 }
+        }
+        XCTAssertEqual(try begins(0), [10, 0.4, 10.5, 0.5])
+        XCTAssertEqual(try begins(1), try begins(0), "softer edges and easing, same timestamps")
+    }
+
+    func testOffsetShiftsEveryDisplayTheSameWayWithoutTouchingTheLyrics() {
+        let lines = [LyricLine(time: 10, text: "a"), LyricLine(time: 12, text: "b")]
+        let model = LyricsModel()
+        let at = Date()
+        let playback = PlaybackSnapshot(provider: .appleMusic, appName: "Music", title: "T", artist: nil, album: nil, isPlaying: true,
+                                        duration: 100, elapsed: 11.6, elapsedAt: at)
+        XCTAssertEqual(LyricLine.index(in: lines, snapshot: model.playback(playback), at: at), 0)
+        model.offset = 500
+        XCTAssertEqual(LyricLine.index(in: lines, snapshot: model.playback(playback), at: at), 1, "+500 ms shows the next line earlier")
+        XCTAssertEqual(model.playback(playback).position(at: at) ?? 0, 12.1, accuracy: 0.001)
+        XCTAssertEqual(lines.map(\.time), [10, 12], "the lyrics themselves aren't changed")
+        model.offset = -500
+        XCTAssertEqual(LyricLine.index(in: lines, snapshot: model.playback(playback), at: at), 0)
     }
 
     func testTimingLabelNeverOverclaims() {
@@ -163,6 +185,9 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertEqual(sweeps.map(\.duration), [0.5, 0.5, 2.5])
         XCTAssertNil(words[0].animation(forKey: "hold"))
         XCTAssertNotNil(words[2].animation(forKey: "hold"), "the long vowel with an end stamp is a held note")
+        let current = words.compactMap { $0.sublayers?.last?.sublayers?.first { $0.animation(forKey: "current") != nil }?.animation(forKey: "current") }
+        XCTAssertEqual(current.map(\.beginTime), [10, 10.5, 11], "the word being sung is emphasized from its own start")
+        XCTAssertTrue(words.allSatisfy { $0.sublayers?.contains { $0.animationKeys()?.contains("pulse") == true } != true }, "no pulsing")
         XCTAssertEqual(stage.speed, 0, "paused")
         XCTAssertEqual(stage.timeOffset, 11, accuracy: 0.01)
 
@@ -190,15 +215,28 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertNil(still.stage.sublayers?.first?.animation(forKey: "hold"))
     }
 
-    func testLineTimedLyricsNeverGetWordEffects() throws {
-        var s = Settings()
-        s.lyricsEstimateSweep = true
+    func testLineTimedLyricsLightAsAWholeWithoutPretendingToKnowWords() throws {
         let line = LyricLine(time: 10, text: "Only the line is timed")
-        let (_, _, stage) = lineView(line, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 11, playing: true))
+        let (_, lit, stage) = lineView(line, look: look, playback: snapshot(at: 11, playing: true))
         let rows = try XCTUnwrap(stage.sublayers)
         XCTAssertEqual(rows.count, 1, "one row layer, not per-word layers")
-        XCTAssertEqual(rows[0].mask?.animation(forKey: "sweep")?.beginTime, 10, "the estimated sweep, on the same clock")
+        XCTAssertNil(rows[0].mask, "nothing sweeps across it")
         XCTAssertNil(rows[0].animation(forKey: "hold"))
+        XCTAssertEqual(lit.opacity, 1, "the whole line lights")
+    }
+
+    /// The fill crosses each word over exactly its own time: rapid words quickly, held words slowly, and a pause
+    /// between words isn't filled.
+    func testFillFollowsTheSingersPacing() throws {
+        let line = LRC.parse("[00:20.00]<00:20.00>I'm<00:20.12> <00:20.12>on<00:20.24> <00:20.24>it<00:20.40> <00:22.00>gooooo<00:25.00> <00:25.10>now<00:25.40>")[0]
+        let notes = LyricSweep.notes(line, next: 30)
+        XCTAssertEqual(notes.map { ($0.end - $0.start) * 100 }.map { $0.rounded() }, [12, 12, 16, 300, 30])
+        XCTAssertEqual(notes.map(\.held), [false, false, false, true, false])
+        let stage = lineView(line, look: look, playback: snapshot(at: 21, playing: false)).stage
+        let sweeps = try XCTUnwrap(stage.sublayers).compactMap { $0.sublayers?.last?.mask?.animation(forKey: "sweep") }
+        XCTAssertEqual(sweeps.map { ($0.beginTime * 100).rounded() / 100 }, [20, 20.12, 20.24, 22, 25.1])
+        XCTAssertEqual(sweeps[2].beginTime + sweeps[2].duration, 20.4, accuracy: 0.001, "done when the voice leaves, not stretched over the pause")
+        XCTAssertEqual(sweeps[3].duration, 3, accuracy: 0.001, "a held word fills over the whole note")
     }
 }
 
@@ -230,7 +268,6 @@ final class LyricsHighlightRenderTests: XCTestCase {
         frame(words, next: 16, at: 11.4)
         frame(held, next: 26, at: 21.8)
         settings = Settings()
-        settings.lyricsEstimateSweep = true
         settings.lyricsAlignment = .center
         for (i, line) in real.prefix(3).enumerated() {
             frame(line, next: real[i + 1].time, at: line.time + 1.2)

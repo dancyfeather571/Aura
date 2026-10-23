@@ -39,6 +39,7 @@ struct SettingsView: View {
         case .notch: NotchPane(store: store, session: session)
         case .menuBar: MenuBarPane(store: store, session: session)
         case .lyrics: LyricsPane(store: store, session: session)
+        case .edgeLyrics: EdgeLyricsPane(store: store, session: session)
         case .appearance: AppearancePane(store: store, session: session)
         case .diagnostics: DiagnosticsPane(session: session, store: store)
         }
@@ -46,7 +47,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, desktop, miniPlayer, notch, menuBar, lyrics, appearance, diagnostics
+    case general, desktop, miniPlayer, notch, menuBar, lyrics, edgeLyrics, appearance, diagnostics
 
     static let storageKey = "settingsPane"
     var id: Self { self }
@@ -60,6 +61,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: return "Dynamic Notch"
         case .menuBar: return "Menu Bar"
         case .lyrics: return "Lyrics & Notifications"
+        case .edgeLyrics: return "Edge Lyrics"
         case .appearance: return "Appearance"
         case .diagnostics: return "Diagnostics"
         }
@@ -73,6 +75,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: return "capsule.fill"
         case .menuBar: return "menubar.rectangle"
         case .lyrics: return "quote.bubble.fill"
+        case .edgeLyrics: return "sidebar.right"
         case .appearance: return "paintpalette.fill"
         case .diagnostics: return "stethoscope"
         }
@@ -86,6 +89,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notch: return .indigo
         case .menuBar: return .teal
         case .lyrics: return .orange
+        case .edgeLyrics: return .cyan
         case .appearance: return .purple
         case .diagnostics: return .green
         }
@@ -1058,44 +1062,10 @@ private struct LyricsPane: View {
                 Note("Online lookup sends the song's title, artist, album and length to lrclib.net, a free, community-run lyrics database with an open API. Its lyrics are contributed by users and aren't licensed from music publishers, so they can be missing, mistimed or wrong.")
             }
         }
+        if s.lyricsWanted {
+            LyricAnimationSection(store: store, session: session)
+        }
         if s.lyricsWindow.enabled {
-            Section {
-                LyricsPreview(settings: s, artwork: session.artworkColor)
-                Picker("Animation", selection: $store.settings.lyricsAnimation) {
-                    Text("Sweep").tag(LyricAnimation.sweep)
-                    Text("Fade").tag(LyricAnimation.fade)
-                    Text("Static").tag(LyricAnimation.still)
-                }
-                .pickerStyle(.segmented)
-                if s.lyricsAnimation == .sweep {
-                    Toggle("Swell and glow on held notes", isOn: $store.settings.lyricsSustain)
-                    Toggle("Also sweep lyrics timed by line (estimated pace)", isOn: $store.settings.lyricsEstimateSweep)
-                }
-                SliderRow(title: "Glow", value: $store.settings.lyricsGlow, range: 0...1, step: 0.05,
-                          format: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" })
-                Toggle("Enlarge the line being sung", isOn: $store.settings.lyricsScale)
-                Picker("Highlight color", selection: $store.settings.lyricsColor) {
-                    Text("Automatic").tag(LyricColor.automatic)
-                    Text("Match album artwork").tag(LyricColor.artwork)
-                    Text("System accent color").tag(LyricColor.systemAccent)
-                    Text("Custom").tag(LyricColor.custom)
-                }
-                if s.lyricsColor == .custom {
-                    ColorPicker("Custom color", selection: Binding(
-                        get: { Color(nsColor: NSColor(hex: s.lyricsHex) ?? .systemYellow) },
-                        set: { store.settings.lyricsHex = NSColor($0).hexString }), supportsOpacity: false)
-                }
-            } header: {
-                Text("Lyrics Window highlight")
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Note("Sweep follows each word when the lyrics carry word or syllable times (enhanced LRC, mostly local .lrc files). Most lyrics, including LRCLIB's, are timed by line: those light a whole line at once, or sweep at an estimated pace that won't match the singer exactly. The Lyrics Window shows which timing the song has.")
-                    Note("A held note swells only when the lyrics give the word an end time (an end stamp right after it) and it's sung long. A gap before the next word could be a rest, so it never counts.")
-                    if reduceMotion {
-                        Note("Reduce Motion is on (System Settings › Accessibility › Display), so the line being sung is highlighted without animation.")
-                    }
-                }
-            }
             Section("Lyrics Window text") {
                 SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
                 Picker("Font", selection: $store.settings.lyricsFont) {
@@ -1188,6 +1158,56 @@ private struct LyricsPane: View {
     }
 }
 
+/// How every lyric display (Lyrics Window, Edge Lyrics, and the highlight's look) animates. One set of settings, shown in
+/// both lyric panes, so the displays always match.
+private struct LyricAnimationSection: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let s = store.settings
+        Section {
+            LyricsPreview(settings: s, artwork: session.artworkColor)
+            Toggle("Progressive illumination", isOn: Binding(get: { s.lyricsAnimation == .sweep },
+                                                             set: { store.settings.lyricsAnimation = $0 ? .sweep : .fade }))
+            if s.lyricsAnimation == .sweep {
+                Toggle("Swell held notes", isOn: $store.settings.lyricsSustain)
+            }
+            SliderRow(title: "Glow", value: $store.settings.lyricsGlow, range: 0...1, step: 0.05,
+                      format: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" })
+            SliderRow(title: "Smoothness", value: $store.settings.lyricsSmoothness, range: 0...1, step: 0.05,
+                      format: { "\(Int(($0 * 100).rounded()))%" })
+            SliderRow(title: "Timing offset", value: $store.settings.lyricsOffset, range: Settings.lyricsOffsetRange, step: 50,
+                      format: { $0 == 0 ? "0 ms" : String(format: "%+.0f ms", $0) })
+                .help("Positive shows lyrics earlier, negative later. Applies to every lyric display; the lyrics themselves aren't changed.")
+            Toggle("Enlarge the line being sung", isOn: $store.settings.lyricsScale)
+            Picker("Highlight color", selection: $store.settings.lyricsColor) {
+                Text("Automatic").tag(LyricColor.automatic)
+                Text("Match album artwork").tag(LyricColor.artwork)
+                Text("System accent color").tag(LyricColor.systemAccent)
+                Text("Custom").tag(LyricColor.custom)
+            }
+            if s.lyricsColor == .custom {
+                ColorPicker("Custom color", selection: Binding(
+                    get: { Color(nsColor: NSColor(hex: s.lyricsHex) ?? .systemYellow) },
+                    set: { store.settings.lyricsHex = NSColor($0).hexString }), supportsOpacity: false)
+            }
+            Toggle("Reduce motion", isOn: $store.settings.lyricsReduceMotion)
+        } header: {
+            Text("Lyric animation")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Note("Shared by every lyric display. With word timing (enhanced LRC, mostly local .lrc files), progressive illumination crosses each word over exactly the time it's sung: a stretched word fills slowly, and nothing runs ahead of the singer. Lyrics timed only by line, including LRCLIB's, light a whole line at once, since their timing doesn't say when each word is sung.")
+                Note("Smoothness softens the highlight's edge and easing only; it never moves timing. Timing offset shifts when lines and words appear, in every display, without changing the lyrics.")
+                if reduceMotion {
+                    Note("Reduce Motion is on in System Settings › Accessibility › Display, so lyrics are highlighted without animation.")
+                }
+            }
+        }
+    }
+}
+
 /// Made-up lines on a loop, drawn exactly as the Lyrics Window draws them: three timed by word (one with a held
 /// note), one only by line.
 private struct LyricsPreview: View {
@@ -1222,6 +1242,72 @@ private struct LyricsPreview: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Edge Lyrics
+
+private struct EdgeLyricsPane: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+
+    var body: some View {
+        let e = store.settings.edgeLyrics
+        let screens = NSScreen.screens
+        PaneForm {
+            PaneHeader(pane: .edgeLyrics, summary: "The line being sung, in a banner against the edge of your screen. Swipe it away with two fingers; swipe it back over the handle it leaves.",
+                       toggle: ("Show Edge Lyrics", $store.settings.edgeLyrics.enabled))
+            if e.enabled {
+                Section("Display") {
+                    Picker("Screen edge", selection: $store.settings.edgeLyrics.edge) {
+                        Text("Left").tag(ScreenEdge.left)
+                        Text("Right").tag(ScreenEdge.right)
+                    }
+                    .pickerStyle(.segmented)
+                    if screens.count > 1 {
+                        Picker("Display", selection: $store.settings.edgeLyrics.displayID) {
+                            Text("Main display").tag(UInt32(0))
+                            ForEach(screens, id: \.self) { Text($0.localizedName).tag(ScreenGeometry.id(of: $0)) }
+                            if e.displayID != 0 && !screens.map(ScreenGeometry.id(of:)).contains(e.displayID) {
+                                Text("Disconnected display (using main)").tag(e.displayID)
+                            }
+                        }
+                    }
+                    SliderRow(title: "Width", value: $store.settings.edgeLyrics.width, range: EdgeLyricsSettings.widthRange)
+                    SliderRow(title: "Height", value: $store.settings.edgeLyrics.height, range: EdgeLyricsSettings.heightRange)
+                    SliderRow(title: "Vertical position", value: $store.settings.edgeLyrics.verticalPosition, range: 0...1, step: 0.01,
+                              format: { "\(Int(($0 * 100).rounded()))%" })
+                    SliderRow(title: "Corner radius", value: $store.settings.edgeLyrics.cornerRadius, range: EdgeLyricsSettings.cornerRange)
+                    SliderRow(title: "Background opacity", value: $store.settings.edgeLyrics.backgroundOpacity, range: 0...1, step: 0.05,
+                              format: { "\(Int(($0 * 100).rounded()))%" })
+                    Toggle("Blur the background", isOn: $store.settings.edgeLyrics.blur)
+                    SliderRow(title: "Text size", value: $store.settings.edgeLyrics.fontSize, range: EdgeLyricsSettings.fontRange)
+                    Picker("Weight", selection: $store.settings.edgeLyrics.weight) {
+                        Text("Medium").tag(LyricWeight.medium)
+                        Text("Semibold").tag(LyricWeight.semibold)
+                        Text("Bold").tag(LyricWeight.bold)
+                        Text("Heavy").tag(LyricWeight.heavy)
+                    }
+                    Toggle("Album artwork", isOn: $store.settings.edgeLyrics.showArtwork)
+                    Toggle("Next line", isOn: $store.settings.edgeLyrics.showNext)
+                }
+                Section {
+                    Toggle("Always on top", isOn: $store.settings.edgeLyrics.alwaysOnTop)
+                    Toggle("Two-finger swipe to hide and show", isOn: $store.settings.edgeLyrics.gestures)
+                    Toggle("Hide when nothing is playing", isOn: $store.settings.edgeLyrics.autoHide)
+                    if e.autoHide {
+                        SliderRow(title: "After", value: $store.settings.edgeLyrics.autoHideDelay, range: EdgeLyricsSettings.autoHideRange,
+                                  step: 5, format: { "\(Int($0)) s" })
+                    }
+                    Button(e.hidden ? "Show Edge Lyrics Now" : "Hide Edge Lyrics Now") { store.settings.edgeLyrics.hidden.toggle() }
+                } header: {
+                    Text("Behavior")
+                } footer: {
+                    Note("Swipe toward the edge over the banner to slide it away; swipe inward over the handle it leaves, or click the handle, to bring it back. Swipes need a trackpad (or Magic Mouse); a mouse wheel can't swipe sideways, so use the handle. It never takes keyboard focus. Auto-hide waits until no timed lyrics have played for that long and brings the banner back when they play again, unless you hid it yourself.")
+                }
+                LyricAnimationSection(store: store, session: session)
+            }
+        }
     }
 }
 
