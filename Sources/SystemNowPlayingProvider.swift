@@ -168,7 +168,7 @@ final class SystemNowPlayingProvider: MusicProvider {
                                 title: message["title"] as? String, artist: message["artist"] as? String,
                                 album: message["album"] as? String, artworkKey: artworkKey, isPlaying: playing,
                                 duration: message["duration"] as? Double, elapsed: message["elapsed"] as? Double,
-                                elapsedAt: elapsedAt, updatedAt: now)
+                                elapsedAt: elapsedAt, rate: message["rate"] as? Double ?? 1, updatedAt: now)
     }
 
     private static func appName(forBundle bundle: String) -> String? {

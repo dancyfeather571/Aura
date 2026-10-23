@@ -87,6 +87,15 @@ shared `MusicSessionManager` (track, artwork, average color) instead of adding n
   need a licensed provider (Musixmatch or LyricFind agreements and keys). Exact `/api/get` needs album and duration
   to match, so `/api/search` (within 3 s) is the fallback. Lyrics views wake only when a line starts
   (`LyricLine.schedule`); polling at 4 Hz cost about 10% CPU.
+- **Animated lyrics.** Word or syllable timing comes only from enhanced LRC (`<mm:ss.xx>` stamps), mostly local `.lrc`
+  files; LRCLIB is line-timed. Line-timed lyrics light a whole line, or sweep at an estimated ~13 characters/s when
+  the user opts in, and the window labels "word timing" or "line timing" so nothing is passed off as following the
+  voice. `LyricLineLayerView` draws each line once (Core Text into layer contents); the sung line gets per-row bright
+  and blurred-glow images revealed by gradient masks whose `position.x` is a `CAKeyframeAnimation` built by
+  `LyricSweep.keyframes`, so the window server plays the sweep. Pauses freeze it, and seeks, speed changes
+  (`PlaybackSnapshot.rate`, reported by Now Playing) and drift over 0.12 s restart it. Animations are anchored with a
+  past `beginTime`, never `timeOffset`, which wraps and leaves the sweep stuck partway when it ends. Reduce Motion
+  shows a static highlight with no scaling. The settings preview uses the same view with made-up timing.
 - **Song notifications.** In-app banners or the notch, not macOS notifications (those would need the Notification
   permission and can't show the notch style). `NotificationTrigger` compares songs by normalized title only, so source
   switches and metadata refreshes don't repeat; the same song isn't announced twice within 10 s, a stop under 2 s isn't

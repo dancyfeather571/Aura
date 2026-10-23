@@ -252,6 +252,19 @@ struct Settings: Codable, Equatable {
     var lyricsOnline = false
     var lyricsInMiniPlayer = false
     var lyricsInNotch = false
+    // Lyrics Window look
+    var lyricsAnimation = LyricAnimation.sweep
+    /// Line-timed lyrics normally light a whole line at once; on, they sweep at an estimated pace instead.
+    var lyricsEstimateSweep = false
+    /// 0 = no glow.
+    var lyricsGlow = 0.5
+    var lyricsScale = true
+    var lyricsColor = LyricColor.automatic
+    var lyricsHex = "#FFD60A"
+    var lyricsWeight = LyricWeight.bold
+    /// `nil` follows Appearance's font.
+    var lyricsFont: FontStyle?
+    var lyricsAlignment = LyricAlignment.leading
 
     // Song notifications
     var notifyEnabled = false

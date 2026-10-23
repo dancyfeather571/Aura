@@ -52,6 +52,8 @@ struct PlaybackSnapshot: Equatable {
     var duration: TimeInterval?
     var elapsed: TimeInterval?
     var elapsedAt: Date
+    /// Playback speed while playing (1 = normal), when the source reports it.
+    var rate: Double
     var commands: Set<PlaybackCommand>
     var updatedAt: Date
     // Secondary state. `nil` means the source doesn't expose it, so the matching button is unavailable.
@@ -67,7 +69,7 @@ struct PlaybackSnapshot: Equatable {
 
     init(provider: ProviderKind, appBundleID: String? = nil, appName: String, trackID: String? = nil,
          title: String?, artist: String?, album: String?, artworkKey: String? = nil, artworkURL: URL? = nil,
-         isPlaying: Bool, duration: TimeInterval?, elapsed: TimeInterval?, elapsedAt: Date = Date(),
+         isPlaying: Bool, duration: TimeInterval?, elapsed: TimeInterval?, elapsedAt: Date = Date(), rate: Double = 1,
          commands: Set<PlaybackCommand> = Set(PlaybackCommand.allCases), updatedAt: Date = Date()) {
         self.provider = provider
         self.appBundleID = appBundleID
@@ -84,6 +86,7 @@ struct PlaybackSnapshot: Equatable {
         if let value = elapsed, let duration { elapsed = min(value, duration) }
         self.elapsed = elapsed
         self.elapsedAt = elapsedAt
+        self.rate = rate.isFinite && rate > 0 ? rate : 1
         self.commands = commands
         self.updatedAt = updatedAt
         self.trackID = Self.clean(trackID) ?? [self.title, self.artist, self.album].map { $0 ?? "" }.joined(separator: "|")
@@ -109,7 +112,7 @@ struct PlaybackSnapshot: Equatable {
     /// Extrapolated playback position at `date`, clamped to the duration.
     func position(at date: Date = Date()) -> TimeInterval? {
         guard var value = elapsed else { return nil }
-        if isPlaying { value += max(0, date.timeIntervalSince(elapsedAt)) }
+        if isPlaying { value += max(0, date.timeIntervalSince(elapsedAt)) * rate }
         if let duration { value = min(value, duration) }
         return value
     }

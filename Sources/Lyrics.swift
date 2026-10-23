@@ -4,9 +4,21 @@ import SwiftUI
 
 // MARK: - Model
 
+/// A word or syllable's start, from enhanced LRC. An empty range marks where the previous one ends.
+struct LyricWord: Equatable {
+    var time: TimeInterval
+    /// UTF-16 offsets into the line's text (what Core Text measures).
+    var range: Range<Int>
+}
+
 struct LyricLine: Equatable {
     var time: TimeInterval
     var text: String
+    /// Empty when only the line's start is known (plain LRC).
+    var words: [LyricWord] = []
+
+    /// Real word or syllable timing, not just a stamp on the whole line.
+    var hasWordTiming: Bool { words.count >= 2 }
 
     /// Lines switch slightly early so they read in time with the voice.
     static let lead: TimeInterval = 0.15
@@ -15,7 +27,7 @@ struct LyricLine: Equatable {
     static func schedule(_ lines: [LyricLine], snapshot: PlaybackSnapshot, now: Date) -> [Date] {
         guard snapshot.isPlaying, let position = snapshot.position(at: now) else { return [now] }
         return [now] + lines.compactMap { line in
-            let wait = line.time - lead - position
+            let wait = (line.time - lead - position) / snapshot.rate
             return wait > 0 ? now.addingTimeInterval(wait) : nil
         }
     }
@@ -52,6 +64,12 @@ enum LyricsState: Equatable {
         default: return nil
         }
     }
+
+    /// What the timing really is, so a line-timed sweep is never passed off as following the words.
+    var timing: String? {
+        guard case .synced(let lines, _) = self else { return nil }
+        return lines.contains(where: \.hasWordTiming) ? "word timing" : "line timing"
+    }
 }
 
 /// The current song's lyrics, owned by the session so every surface can read them.
@@ -63,7 +81,7 @@ final class LyricsModel {
 // MARK: - LRC
 
 /// Timed lyrics: `[mm:ss.xx]line`, several stamps per line allowed, `[offset:±ms]`, other tags ignored.
-/// Enhanced LRC word stamps (`<mm:ss.xx>`) are removed.
+/// Enhanced LRC word stamps (`<mm:ss.xx>` before words or syllables, optionally one closing the line) become `words`.
 enum LRC {
     static func parse(_ text: String) -> [LyricLine] {
         var offset = 0.0
@@ -80,12 +98,52 @@ enum LRC {
                     offset = (Double(tag.dropFirst(7).trimmingCharacters(in: .whitespaces)) ?? 0) / 1000
                 }
             }
-            let words = rest.replacingOccurrences(of: "<[0-9:.]+>", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespaces)
-            lines += times.map { LyricLine(time: $0, text: words) }
+            guard let first = times.first else { continue }
+            let (text, stamped) = words(rest)
+            // Word stamps are absolute; a line repeated under several stamps reuses them relative to its first one.
+            let valid = stamped.first.map { $0.time >= first - 1 && $0.time <= first + 60 } ?? false
+            lines += times.map { time in
+                LyricLine(time: time, text: text, words: valid ? stamped.map { LyricWord(time: $0.time - first + time, range: $0.range) } : [])
+            }
         }
         // A positive offset shows lines earlier.
-        return lines.map { LyricLine(time: max(0, $0.time - offset), text: $0.text) }.sorted { $0.time < $1.time }
+        return lines.map { line in
+            var line = line
+            line.time = max(0, line.time - offset)
+            line.words = line.words.map { LyricWord(time: max(0, $0.time - offset), range: $0.range) }
+            return line
+        }.sorted { $0.time < $1.time }
+    }
+
+    /// The text with word stamps removed, and each stamped piece's start and range in it. Text before the first stamp
+    /// has no time of its own, so it isn't a word. Times that run backward mean the stamps can't be trusted: none.
+    static func words(_ body: Substring) -> (text: String, words: [LyricWord]) {
+        let pattern = try! NSRegularExpression(pattern: "<([0-9]+:[0-9]+(?:[.:][0-9]+)?)>")
+        let source = String(body)
+        let ns = source as NSString
+        var full = "", words: [LyricWord] = []
+        var cursor = 0
+        var pendingTime: TimeInterval?
+        func flush(_ end: Int) {
+            let piece = ns.substring(with: NSRange(location: cursor, length: end - cursor))
+            let start = full.utf16.count
+            full += piece
+            if let pendingTime { words.append(LyricWord(time: pendingTime, range: start..<full.utf16.count)) }
+        }
+        for match in pattern.matches(in: source, range: NSRange(location: 0, length: ns.length)) {
+            flush(match.range.location)
+            pendingTime = time(Substring(ns.substring(with: match.range(at: 1))))
+            cursor = match.range.location + match.range.length
+        }
+        flush(ns.length)
+        let trimmed = full.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty, zip(words, words.dropFirst()).allSatisfy({ $0.time <= $1.time }) else { return (trimmed, []) }
+        // Keep ranges pointing at the same characters once leading spaces are trimmed.
+        let lead = full.utf16.count - full.drop { $0 == " " || $0 == "\t" }.utf16.count
+        let length = trimmed.utf16.count
+        return (trimmed, words.map { word in
+            LyricWord(time: word.time, range: min(max(word.range.lowerBound - lead, 0), length)..<min(max(word.range.upperBound - lead, 0), length))
+        })
     }
 
     private static func time(_ tag: Substring) -> TimeInterval? {
@@ -269,7 +327,20 @@ enum DemoLyrics {
         let words = ["Demo lyrics for “\(snapshot.title ?? "Demo")”", "Every line here is generated", "So the timing can be tested",
                      "Without a real song playing", "", "Lines light up as they're sung", "And scroll to stay in view",
                      "Pause, and they wait for you", "Skip, and they start again"]
-        return (0..<25).map { LyricLine(time: Double($0) * 8, text: words[$0 % words.count]) }
+        // Word-timed, so the word sweep can be tried in demo mode too.
+        return (0..<25).map { i in
+            let text = words[i % words.count]
+            let line = LyricLine(time: Double(i) * 8, text: text)
+            return LRC.parse(DemoLyrics.enhanced(line)).first ?? line
+        }
+    }
+
+    /// `line` as enhanced LRC, a word every 0.45 s.
+    static func enhanced(_ line: LyricLine) -> String {
+        func stamp(_ t: TimeInterval) -> String { String(format: "%02d:%05.2f", Int(t) / 60, t.truncatingRemainder(dividingBy: 60)) }
+        let words = line.text.split(separator: " ")
+        let timed = words.enumerated().map { "<\(stamp(line.time + Double($0) * 0.45))>\($1)" }.joined(separator: " ")
+        return "[\(stamp(line.time))]\(timed)" + (words.isEmpty ? "" : "<\(stamp(line.time + Double(words.count) * 0.45))>")
     }
 }
 
@@ -347,7 +418,7 @@ struct LyricsWindowView: View {
             LyricsBody(session: session, settings: s)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let source = session.lyrics.state.source {
-                Text("Lyrics: \(source)").font(.caption2).foregroundStyle(.tertiary)
+                Text("Lyrics: \(source)\(session.lyrics.state.timing.map { " · \($0)" } ?? "")").font(.caption2).foregroundStyle(.tertiary)
                     .padding(.horizontal, 16).padding(.bottom, 8).allowsHitTesting(false)
             }
         }
@@ -377,17 +448,14 @@ struct LyricsWindowView: View {
 private struct LyricsBody: View {
     let session: MusicSessionManager
     let settings: Settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let type = Typography(settings, side: 0)
         switch session.lyrics.state {
         case .synced(let lines, _):
             if let current = session.current {
-                TimelineView(.explicit(LyricLine.schedule(lines, snapshot: current, now: Date()))) { context in
-                    SyncedLines(lines: lines, current: LyricLine.index(in: lines, snapshot: current, at: context.date),
-                                size: settings.lyricsFontSize, design: type.design, animation: settings.animation(0.4))
-                        .equatable()
-                }
+                SyncedLyrics(lines: lines, playback: current, settings: settings, artwork: session.artworkColor, reduceMotion: reduceMotion)
             }
         case .plain(let text, _):
             ScrollView(showsIndicators: false) {
@@ -420,29 +488,42 @@ private struct LyricsBody: View {
     }
 }
 
-/// The timed lines, scrolled so the current one stays centered. Equatable so a tick that doesn't change the line
-/// doesn't re-render the list.
-private struct SyncedLines: View, Equatable {
+/// Timed lyrics following playback: wakes only when a line starts (`LyricLine.schedule`); within a line, Core Animation
+/// plays the highlight. Also the settings preview, with made-up playback.
+struct SyncedLyrics: View {
+    let lines: [LyricLine]
+    let playback: PlaybackSnapshot
+    let settings: Settings
+    let artwork: NSColor?
+    let reduceMotion: Bool
+
+    var body: some View {
+        let look = LyricLook(settings, artwork: artwork, reduceMotion: reduceMotion)
+        TimelineView(.explicit(LyricLine.schedule(lines, snapshot: playback, now: Date()))) { context in
+            SyncedLines(lines: lines, current: LyricLine.index(in: lines, snapshot: playback, at: context.date), playback: playback,
+                        look: look, animation: reduceMotion ? nil : settings.animation(0.4))
+        }
+    }
+}
+
+/// The timed lines, scrolled so the current one stays centered. Lines are Equatable and only the current one sees
+/// playback updates, so a position update re-renders that one line and nothing else.
+private struct SyncedLines: View {
     let lines: [LyricLine]
     let current: Int?
-    let size: CGFloat
-    let design: Font.Design
-    let animation: Animation
-
-    static func == (a: Self, b: Self) -> Bool { a.current == b.current && a.lines == b.lines && a.size == b.size && a.design == b.design }
+    let playback: PlaybackSnapshot
+    let look: LyricLook
+    let animation: Animation?
 
     var body: some View {
         GeometryReader { proxy in
             ScrollViewReader { scroller in
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: size * 0.6) {
+                    VStack(alignment: look.centered ? .center : .leading, spacing: look.size * 0.6) {
                         ForEach(lines.indices, id: \.self) { i in
-                            Text(lines[i].text.isEmpty ? "♪" : lines[i].text)
-                                // One weight for every line: changing it would re-lay out the text on each line change.
-                                .font(.system(size: size, weight: .bold, design: design))
-                                .opacity(i == current ? 1 : 0.38)
-                                .scaleEffect(i == current ? 1.03 : 1, anchor: .leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LyricLineView(line: lines[i], next: i + 1 < lines.count ? lines[i + 1].time : nil, look: look,
+                                          playback: i == current ? playback : nil)
+                                .equatable()
                                 .id(i)
                         }
                     }
@@ -454,10 +535,10 @@ private struct SyncedLines: View, Equatable {
                                              .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
                                      startPoint: .top, endPoint: .bottom))
                 .onChange(of: current) { _, line in withAnimation(animation) { scroller.scrollTo(line ?? 0, anchor: .center) } }
+                .onChange(of: lines) { scroller.scrollTo(current ?? 0, anchor: .center) }
                 .onAppear { scroller.scrollTo(current ?? 0, anchor: .center) }
             }
         }
-        .animation(animation, value: current)
     }
 }
 

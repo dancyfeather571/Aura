@@ -1026,6 +1026,7 @@ private struct LyricsPane: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
     @State private var part = Part.lyrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         PaneForm {
@@ -1043,9 +1044,6 @@ private struct LyricsPane: View {
         let s = store.settings
         Section("Show lyrics") {
             Toggle("In a floating lyrics window", isOn: $store.settings.lyricsWindow.enabled)
-            if s.lyricsWindow.enabled {
-                SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
-            }
             Toggle("Current line under the Mini Player", isOn: $store.settings.lyricsInMiniPlayer)
             Toggle("Current line in the open Dynamic Notch", isOn: $store.settings.lyricsInNotch)
             LabeledContent("This song", value: Self.describe(session.lyrics.state))
@@ -1061,6 +1059,62 @@ private struct LyricsPane: View {
             }
         }
         if s.lyricsWindow.enabled {
+            Section {
+                LyricsPreview(settings: s, artwork: session.artworkColor)
+                Picker("Animation", selection: $store.settings.lyricsAnimation) {
+                    Text("Sweep").tag(LyricAnimation.sweep)
+                    Text("Fade").tag(LyricAnimation.fade)
+                    Text("Static").tag(LyricAnimation.still)
+                }
+                .pickerStyle(.segmented)
+                if s.lyricsAnimation == .sweep {
+                    Toggle("Also sweep lyrics timed by line (estimated pace)", isOn: $store.settings.lyricsEstimateSweep)
+                }
+                SliderRow(title: "Glow", value: $store.settings.lyricsGlow, range: 0...1, step: 0.05,
+                          format: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" })
+                Toggle("Enlarge the line being sung", isOn: $store.settings.lyricsScale)
+                Picker("Highlight color", selection: $store.settings.lyricsColor) {
+                    Text("Automatic").tag(LyricColor.automatic)
+                    Text("Match album artwork").tag(LyricColor.artwork)
+                    Text("System accent color").tag(LyricColor.systemAccent)
+                    Text("Custom").tag(LyricColor.custom)
+                }
+                if s.lyricsColor == .custom {
+                    ColorPicker("Custom color", selection: Binding(
+                        get: { Color(nsColor: NSColor(hex: s.lyricsHex) ?? .systemYellow) },
+                        set: { store.settings.lyricsHex = NSColor($0).hexString }), supportsOpacity: false)
+                }
+            } header: {
+                Text("Lyrics Window highlight")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Note("Sweep follows each word when the lyrics carry word or syllable times (enhanced LRC, mostly local .lrc files). Most lyrics, including LRCLIB's, are timed by line: those light a whole line at once, or sweep at an estimated pace that won't match the singer exactly. The Lyrics Window shows which timing the song has.")
+                    if reduceMotion {
+                        Note("Reduce Motion is on (System Settings › Accessibility › Display), so the line being sung is highlighted without animation.")
+                    }
+                }
+            }
+            Section("Lyrics Window text") {
+                SliderRow(title: "Text size", value: $store.settings.lyricsFontSize, range: Settings.lyricsFontRange)
+                Picker("Font", selection: $store.settings.lyricsFont) {
+                    Text("Match Appearance").tag(FontStyle?.none)
+                    Text("System").tag(FontStyle?.some(.standard))
+                    Text("Rounded").tag(FontStyle?.some(.rounded))
+                    Text("Serif").tag(FontStyle?.some(.serif))
+                    Text("Monospaced").tag(FontStyle?.some(.monospaced))
+                }
+                Picker("Weight", selection: $store.settings.lyricsWeight) {
+                    Text("Medium").tag(LyricWeight.medium)
+                    Text("Semibold").tag(LyricWeight.semibold)
+                    Text("Bold").tag(LyricWeight.bold)
+                    Text("Heavy").tag(LyricWeight.heavy)
+                }
+                Picker("Alignment", selection: $store.settings.lyricsAlignment) {
+                    Text("Left").tag(LyricAlignment.leading)
+                    Text("Centered").tag(LyricAlignment.center)
+                }
+                .pickerStyle(.segmented)
+            }
             WindowBehaviorSection(window: $store.settings.lyricsWindow)
         }
     }
@@ -1123,12 +1177,47 @@ private struct LyricsPane: View {
         switch state {
         case .off: return "Lyrics are off"
         case .loading: return "Looking…"
-        case .synced(_, let source): return "Timed lyrics from \(source)"
+        case .synced(_, let source): return "Timed lyrics from \(source) (\(state.timing ?? ""))"
         case .plain(_, let source): return "Lyrics from \(source) (not timed)"
         case .instrumental(let source): return "Instrumental (\(source))"
         case .unavailable: return "None found"
         case .failed: return "Lookup failed"
         }
+    }
+}
+
+/// Made-up lines on a loop, drawn exactly as the Lyrics Window draws them: two timed by word, one only by line.
+private struct LyricsPreview: View {
+    let settings: Settings
+    let artwork: NSColor?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var start = Date()
+
+    static let loop = 13.0
+    static let lines = LRC.parse("""
+    [00:00.60]<00:00.60>Words <00:01.00>light <00:01.35>up <00:01.60>as <00:01.85>they're <00:02.25>sung<00:03.30>
+    [00:04.20]<00:04.20>Fol<00:04.45>low<00:04.70>ing <00:05.00>the <00:05.25>voice, <00:05.90>left <00:06.30>to <00:06.55>right<00:07.60>
+    [00:08.60]This line is timed as a whole
+    [00:12.20]
+    """)
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: Self.loop)) { context in
+            let playback = PlaybackSnapshot(provider: .demo, appName: "Preview", title: "Preview", artist: nil, album: nil,
+                                            isPlaying: true, duration: Self.loop, elapsed: 0, elapsedAt: context.date)
+            SyncedLyrics(lines: Self.lines, playback: playback, settings: settings, artwork: artwork, reduceMotion: reduceMotion)
+        }
+        .frame(height: max(150, settings.lyricsFontSize * 7))
+        .background {
+            ZStack {
+                BackdropView(style: .glass, cornerRadius: 14)
+                if let artwork {
+                    LinearGradient(colors: [Color(nsColor: artwork).opacity(0.25), .clear], startPoint: .top, endPoint: .bottom)
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .allowsHitTesting(false)
     }
 }
 
