@@ -225,6 +225,84 @@ final class LyricsHighlightTests: XCTestCase {
         XCTAssertEqual(lit.opacity, 1, "the whole line lights")
     }
 
+    /// The styles the Settings picker offered before the Progressive illumination toggle hid Static (90dffb5).
+    func testEveryOriginalAnimationStyleRemains() {
+        XCTAssertEqual(LyricAnimation.allCases, [.sweep, .fade, .still])
+        XCTAssertEqual(LyricAnimation.allCases.map(\.rawValue), ["sweep", "fade", "still"], "saved preferences keep decoding")
+    }
+
+    func testChosenStylePersistsAndSurvivesOlderSaves() throws {
+        let suite = "AuralisTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for style in LyricAnimation.allCases {
+            SettingsStore(defaults: defaults).settings.lyricsAnimation = style
+            XCTAssertEqual(SettingsStore(defaults: defaults).settings.lyricsAnimation, style, "restored after a restart")
+        }
+        let old = Settings.decode(try JSONSerialization.data(withJSONObject: ["lyricsAnimation": "still", "lyricsEstimateSweep": true]))
+        XCTAssertEqual(old.lyricsAnimation, .still)
+    }
+
+    /// Each style draws differently, from Apple Music word timing and from LRCLIB line timing alike, and a new song or
+    /// source in the same view keeps the style.
+    func testStylesChangeRenderingForEveryTimingSource() throws {
+        let apple = try XCTUnwrap(AppleTTML.parse(AppleMusicLyricsTests.wordTTML).first)
+        XCTAssertTrue(apple.hasWordTiming)
+        let lrclib = LyricLine(time: 10, text: "Only the line is timed")
+        func look(_ style: LyricAnimation) -> LyricLook {
+            var s = Settings()
+            s.lyricsAnimation = style
+            return LyricLook(s, artwork: nil, reduceMotion: false)
+        }
+        func sweeps(_ stage: CALayer) -> Int {
+            (stage.sublayers ?? []).compactMap { $0.sublayers?.last?.mask?.animation(forKey: "sweep") }.count
+        }
+        /// Whether lighting `line` eases in. Layers only animate once on screen, so the line is shown, sung, dimmed, then sung again.
+        func fades(_ line: LyricLine, _ style: LyricAnimation) -> Bool {
+            let (view, lit, _) = lineView(line, look: look(style), playback: snapshot(at: 10.4, playing: true))
+            view.update(line: line, next: 20, look: look(style), playback: nil)
+            CATransaction.flush()
+            view.update(line: line, next: 20, look: look(style), playback: snapshot(at: 10.4, playing: true))
+            return lit.animation(forKey: "opacity") != nil
+        }
+
+        let sweep = lineView(apple, look: look(.sweep), playback: snapshot(at: 10.4, playing: true))
+        XCTAssertGreaterThan(sweeps(sweep.stage), 0, "Sweep follows Apple Music's word times")
+        XCTAssertEqual(sweep.stage.timeOffset, 10.4, accuracy: 0.05)
+        for style in [LyricAnimation.fade, .still] {
+            let (_, lit, stage) = lineView(apple, look: look(style), playback: snapshot(at: 10.4, playing: true))
+            XCTAssertEqual(sweeps(stage), 0, "\(style) lights the whole line")
+            XCTAssertEqual(lit.opacity, 1)
+            XCTAssertEqual(fades(apple, style), style == .fade, "only Fade eases the line in")
+        }
+        // LRCLIB line timing: Sweep falls back to lighting the line, with Fade's ease; Static stays instant.
+        for style in LyricAnimation.allCases {
+            let (view, lit, stage) = lineView(lrclib, look: look(style), playback: snapshot(at: 11, playing: true))
+            XCTAssertEqual(sweeps(stage), 0)
+            XCTAssertEqual(lit.opacity, 1)
+            XCTAssertEqual(fades(lrclib, style), style != .still)
+            view.update(line: apple, next: 20, look: look(style), playback: snapshot(at: 10.4, playing: true))
+            XCTAssertEqual(sweeps(stage) > 0, style == .sweep, "switching song or source keeps \(style)")
+        }
+    }
+
+    /// Seeking, pausing and resuming keep the clock on the song position with any style.
+    func testEveryStyleStaysInSyncThroughSeeksAndPauses() throws {
+        let line = try XCTUnwrap(AppleTTML.parse(AppleMusicLyricsTests.wordTTML).first)
+        for style in LyricAnimation.allCases {
+            var s = Settings()
+            s.lyricsAnimation = style
+            let look = LyricLook(s, artwork: nil, reduceMotion: false)
+            let (view, _, stage) = lineView(line, look: look, playback: snapshot(at: 10.2, playing: true))
+            view.update(line: line, next: 20, look: look, playback: snapshot(at: 12, playing: false))
+            XCTAssertEqual(stage.speed, 0, "\(style): paused")
+            XCTAssertEqual(stage.timeOffset, 12, accuracy: 0.01, "\(style): seek")
+            view.update(line: line, next: 20, look: look, playback: snapshot(at: 12, playing: true))
+            XCTAssertEqual(stage.speed, 1, "\(style): resumed")
+            XCTAssertEqual(stage.convertTime(CACurrentMediaTime(), from: nil), 12, accuracy: 0.05)
+        }
+    }
+
     /// The fill crosses each word over exactly its own time: rapid words quickly, held words slowly, and a pause
     /// between words isn't filled.
     func testFillFollowsTheSingersPacing() throws {

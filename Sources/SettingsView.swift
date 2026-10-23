@@ -1174,8 +1174,11 @@ private struct LyricAnimationSection: View {
         let s = store.settings
         Section {
             LyricsPreview(settings: s, artwork: session.artworkColor)
-            Toggle("Progressive illumination", isOn: Binding(get: { s.lyricsAnimation == .sweep },
-                                                             set: { store.settings.lyricsAnimation = $0 ? .sweep : .fade }))
+            Picker("Animation", selection: $store.settings.lyricsAnimation) {
+                Text("Sweep").tag(LyricAnimation.sweep)
+                Text("Fade").tag(LyricAnimation.fade)
+                Text("Static").tag(LyricAnimation.still)
+            }
             if s.lyricsAnimation == .sweep {
                 Toggle("Swell held notes", isOn: $store.settings.lyricsSustain)
             }
@@ -1203,7 +1206,7 @@ private struct LyricAnimationSection: View {
             Text("Lyric animation")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Note("Shared by every lyric display. With word timing (enhanced LRC, mostly local .lrc files), progressive illumination crosses each word over exactly the time it's sung: a stretched word fills slowly, and nothing runs ahead of the singer. Lyrics timed only by line, including LRCLIB's, light a whole line at once, since their timing doesn't say when each word is sung.")
+                Note("Shared by every lyric display. Sweep is progressive illumination: with word timing (Apple Music, enhanced LRC), it crosses each word over exactly the time it's sung, so a stretched word fills slowly and nothing runs ahead of the singer. Lyrics timed only by line, including LRCLIB's, light a whole line at once, since their timing doesn't say when each word is sung. Fade lights each line as a whole with a soft fade; Static lights each line instantly, with no fade or sweep.")
                 Note("Smoothness softens the highlight's edge and easing only; it never moves timing. Timing offset shifts when lines and words appear, in every display, without changing the lyrics.")
                 if reduceMotion {
                     Note("Reduce Motion is on in System Settings › Accessibility › Display, so lyrics are highlighted without animation.")
