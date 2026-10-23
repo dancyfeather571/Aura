@@ -1,7 +1,19 @@
 import AVFoundation
 import SQLite3
+import SwiftUI
 import XCTest
 @testable import Auralis
+
+/// The Music app as Auralis sees it, minus Music: snapshots are handed in by the test.
+private final class StandInMusic: MusicProvider {
+    let kind = ProviderKind.appleMusic
+    var onUpdate: ((PlaybackSnapshot?) -> Void)?
+    var onStatus: ((ProviderStatus) -> Void)?
+    func start() {}
+    func stop() {}
+    func refresh() {}
+    func send(_ command: PlaybackCommand) {}
+}
 
 /// A made-up Music cache (Music's table layout, invented albums and songs), never the real one.
 final class MotionArtworkTests: XCTestCase {
@@ -65,12 +77,15 @@ final class MotionArtworkTests: XCTestCase {
         }
     }
 
+    /// Its memory lives next to the made-up cache, never in Auralis's real one.
+    private func motionCache() -> AppleMusicMotionCache { AppleMusicMotionCache(root: root, index: root.appendingPathComponent("motion-index.json")) }
+
     private let track = AppleMusicMotionCache.Track(title: "Song", artist: "Artist", album: "Album", duration: 200.6)
 
     func testThePlayingEditionsMotionCoverIsFoundFromMusicsOwnSongRequest() async {
         makeCache([(json(["data": [album("100", "Album", square: Self.squareA, tall: Self.tallA)]]), "2026-10-23 10:00:00", true),
                    (json(["resources": ["songs": ["9100": song("100")]]]), "2026-10-23 10:05:00", false)])
-        let found = await AppleMusicMotionCache(root: root).album(for: track)
+        let found = await motionCache().album(for: track)
         XCTAssertEqual(found?.id, "100")
         XCTAssertEqual(found?.square?.absoluteString, Self.squareA)
         XCTAssertEqual(found?.tall?.absoluteString, Self.tallA)
@@ -80,7 +95,7 @@ final class MotionArtworkTests: XCTestCase {
         // The playing edition (200: clean, deluxe, or a "(P2)" sequel's twin) has no motion cover; 100 has one.
         makeCache([(json(["data": [album("100", "Album", square: Self.squareA), album("200", "Album")]]), "2026-10-23 10:00:00", true),
                    (json(["resources": ["songs": ["9200": song("200")]]]), "2026-10-23 10:05:00", false)])
-        let found = await AppleMusicMotionCache(root: root).album(for: track)
+        let found = await motionCache().album(for: track)
         XCTAssertNil(found)
     }
 
@@ -89,7 +104,7 @@ final class MotionArtworkTests: XCTestCase {
                     "2026-10-23 09:00:00", false),
                    (json(["resources": ["songs": ["9100": song("100")]]]), "2026-10-23 10:00:00", false),
                    (json(["resources": ["songs": ["9200": song("200")]]]), "2026-10-23 11:00:00", false)])
-        let found = await AppleMusicMotionCache(root: root).album(for: track)
+        let found = await motionCache().album(for: track)
         XCTAssertEqual(found?.id, "200")
     }
 
@@ -98,7 +113,7 @@ final class MotionArtworkTests: XCTestCase {
         makeCache([(json(["data": [album("100", "Album", square: Self.squareA), album("300", "Album", square: "https://mvod.itunes.apple.com/c.m3u8")]]),
                     "2026-10-23 09:00:00", false),
                    (json(["resources": ["songs": ["9300": song("300", ms: 240_000)]]]), "2026-10-23 10:00:00", false)])
-        let found = await AppleMusicMotionCache(root: root).album(for: track)
+        let found = await motionCache().album(for: track)
         XCTAssertNil(found, "two same-titled editions with different covers and no record of this recording: uncertain")
     }
 
@@ -107,7 +122,7 @@ final class MotionArtworkTests: XCTestCase {
                                    album("101", "Album (Deluxe)", artist: "Artist", square: "https://mvod.itunes.apple.com/d.m3u8"),
                                    album("102", "Album", artist: "Someone Else", square: "https://mvod.itunes.apple.com/e.m3u8")]]),
                     "2026-10-23 09:00:00", false)])
-        let cache = AppleMusicMotionCache(root: root)
+        let cache = motionCache()
         let featured = AppleMusicMotionCache.Track(title: "Other", artist: "Artist & Guest", album: "Album", duration: 100)
         let found = await cache.album(for: featured)
         XCTAssertEqual(found?.id, "100", "the deluxe edition and another artist's album don't count")
@@ -117,7 +132,7 @@ final class MotionArtworkTests: XCTestCase {
 
     func testAnUnconfirmedTwinWithoutMotionMakesTheTitleMatchUncertain() async {
         makeCache([(json(["data": [album("100", "Album", square: Self.squareA), album("200", "Album")]]), "2026-10-23 09:00:00", false)])
-        let found = await AppleMusicMotionCache(root: root).album(for: AppleMusicMotionCache.Track(title: "Other", artist: "Artist", album: "Album", duration: 1))
+        let found = await motionCache().album(for: AppleMusicMotionCache.Track(title: "Other", artist: "Artist", album: "Album", duration: 1))
         XCTAssertNil(found)
     }
 
@@ -128,9 +143,9 @@ final class MotionArtworkTests: XCTestCase {
         XCTAssertNil(MotionVideoCache.trusted("https://notapple.com/x.m3u8"))
         makeCache([(json(["data": [album("100", "Album", square: "https://evil.example/x.m3u8")]]), "2026-10-23 09:00:00", false),
                    (json(["resources": ["songs": ["9100": song("100")]]]), "2026-10-23 10:00:00", false)])
-        let untrusted = await AppleMusicMotionCache(root: root).album(for: track)
+        let untrusted = await motionCache().album(for: track)
         XCTAssertNil(untrusted, "an off-Apple video URL is dropped")
-        let missing = await AppleMusicMotionCache(root: root.appendingPathComponent("nowhere")).album(for: track)
+        let missing = await AppleMusicMotionCache(root: root.appendingPathComponent("nowhere"), index: nil).album(for: track)
         XCTAssertNil(missing)
     }
 
@@ -194,6 +209,34 @@ final class MotionArtworkTests: XCTestCase {
         XCTAssertNil(model.artwork(for: nil))
     }
 
+    // MARK: Music trimming its cache
+
+    func testWhatMusicFetchedSurvivesItsCachePurgeAndARelaunch() async throws {
+        makeCache([(json(["data": [album("100", "Album", square: Self.squareA, tall: Self.tallA), album("200", "Album")]]), "2026-10-23 10:00:00", true),
+                   (json(["resources": ["songs": ["9100": song("100")]]]), "2026-10-23 10:05:00", false)])
+        let before = await motionCache().album(for: track)
+        XCTAssertEqual(before?.id, "100")
+        // Music rewrites its cache with none of it, and Auralis is relaunched.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("Cache.db"))
+        makeCache([(json(["data": [album("300", "Something Else")]]), "2026-10-23 11:00:00", false)])
+        let relaunched = motionCache()
+        let after = await relaunched.album(for: track)
+        XCTAssertEqual(after?.id, "100", "the playing edition and its animated cover are remembered")
+        XCTAssertEqual(after?.tall?.absoluteString, Self.tallA)
+        let other = await relaunched.album(for: AppleMusicMotionCache.Track(title: "Other", artist: "Artist", album: "Album", duration: 1))
+        XCTAssertNil(other, "the remembered twin without motion still makes a title-only match uncertain")
+    }
+
+    func testALaterResponseWithoutMotionDoesntEraseAKnownCover() async {
+        makeCache([(json(["data": [album("100", "Album", square: Self.squareA)]]), "2026-10-23 10:00:00", false),
+                   (json(["resources": ["songs": ["9100": song("100")]]]), "2026-10-23 10:05:00", false)])
+        let cache = motionCache()
+        _ = await cache.album(for: track)
+        makeCache([(json(["data": [album("100", "Album")]]), "2026-10-23 12:00:00", false)]) // e.g. a library shelf, no motion asked for
+        let found = await cache.album(for: track)
+        XCTAssertEqual(found?.square?.absoluteString, Self.squareA)
+    }
+
     // MARK: Per-surface settings
 
     func testTheSingleToggleMigratesToMiniAndUnifiedOnly() throws {
@@ -235,6 +278,19 @@ final class MotionArtworkTests: XCTestCase {
     func testWallposterTakesTheStillFromTheMiddleOfTheLoop() async throws {
         // Two seconds: dark for the first, bright for the second. The middle frame is the first bright one.
         let file = root.appendingPathComponent("loop.mp4")
+        try await Self.makeVideo(file)
+        let still = await WallposterPublisher.still(file: file)
+        let cg = try XCTUnwrap(still?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(cg.width, 64)
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let brightness = try XCTUnwrap(rep.colorAt(x: 32, y: 32)?.usingColorSpace(.deviceRGB)?.brightnessComponent)
+        XCTAssertGreaterThan(brightness, 0.7, "the middle of the loop, not its first frame")
+        let missing = await WallposterPublisher.still(file: root.appendingPathComponent("none.mp4"))
+        XCTAssertNil(missing, "no file: no still, so the regular cover is used")
+    }
+
+    /// A 64-pixel H.264 video, dark for its first second and bright for its second.
+    static func makeVideo(_ file: URL) async throws {
         let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64])
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -254,14 +310,124 @@ final class MotionArtworkTests: XCTestCase {
         input.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: 20, timescale: 10))
         await writer.finishWriting()
+    }
 
-        let still = await WallposterPublisher.still(file: file)
-        let cg = try XCTUnwrap(still?.cgImage(forProposedRect: nil, context: nil, hints: nil))
-        XCTAssertEqual(cg.width, 64)
-        let rep = NSBitmapImageRep(cgImage: cg)
-        let brightness = try XCTUnwrap(rep.colorAt(x: 32, y: 32)?.usingColorSpace(.deviceRGB)?.brightnessComponent)
-        XCTAssertGreaterThan(brightness, 0.7, "the middle of the loop, not its first frame")
-        let missing = await WallposterPublisher.still(file: root.appendingPathComponent("none.mp4"))
-        XCTAssertNil(missing, "no file: no still, so the regular cover is used")
+    // MARK: End to end: every surface, from Music's cache to a playing, muted loop
+
+    @MainActor
+    func testEachSurfaceAnimatesOnItsOwnSwitchAndOnlyWhileItCanBeSeen() async throws {
+        // Music's cache: album 100 has square and portrait covers, album 200 none; Music requested both songs.
+        let square = "https://mvod.itunes.apple.com/fixture/P1_default.m3u8", tall = "https://mvod.itunes.apple.com/fixture/P2_default.m3u8"
+        makeCache([(json(["data": [album("100", "Album", square: square, tall: tall), album("200", "Plain")]]), "2026-10-23 10:00:00", true),
+                   (json(["resources": ["songs": ["9100": song("100"), "9200": song("200", name: "Other", album: "Plain")]]]), "2026-10-23 10:05:00", false)])
+        // Both covers already downloaded, larger than any surface asks for: no network at all.
+        let videos = root.appendingPathComponent("videos")
+        try FileManager.default.createDirectory(at: videos, withIntermediateDirectories: true)
+        try await Self.makeVideo(videos.appendingPathComponent("\(MotionVideoCache.key(URL(string: square)!))_2160x2160.mp4"))
+        try await Self.makeVideo(videos.appendingPathComponent("\(MotionVideoCache.key(URL(string: tall)!))_2048x2732.mp4"))
+        let previous = MotionVideoCache.shared
+        MotionVideoCache.shared = MotionVideoCache(directory: videos)
+        defer { MotionVideoCache.shared = previous }
+
+        let suite = "MotionArtworkTests-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, key: "settings")
+        store.settings.miniLayout = .rounded
+        store.settings.artworkSize = 180
+        store.settings.miniDesktopLayout = .square
+        let music = StandInMusic()
+        let session = MusicSessionManager(providers: [music])
+        let service = MotionArtworkService(store: store, session: session, cache: motionCache())
+        func play(_ id: String, _ title: String, album: String, playing: Bool = true) {
+            music.onUpdate?(PlaybackSnapshot(provider: .appleMusic, appBundleID: ScriptableApp.appleMusic.bundleID, appName: "Music", trackID: id,
+                                             title: title, artist: "Artist", album: album, isPlaying: playing, duration: 200.4, elapsed: 5))
+        }
+
+        func window(_ frame: NSRect, _ view: some View) -> NSWindow {
+            let w = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: view)
+            w.orderFrontRegardless()
+            return w
+        }
+        let mini = window(NSRect(x: 20, y: 60, width: 200, height: 240),
+                          MiniPlayerView(session: session, store: store, ui: WidgetUIState(), actions: WidgetActions(), margin: 0))
+        let desktop = window(NSRect(x: 240, y: 60, width: 120, height: 140),
+                             DesktopItemView(session: session, store: store, ui: WidgetUIState(), model: DesktopItemModel(), actions: WidgetActions()))
+        let unified = window(NSRect(x: 380, y: 60, width: 880, height: 560), UnifiedPlayerView(session: session, store: store, exit: {}))
+        defer { [mini, desktop, unified].forEach { $0.orderOut(nil) } }
+
+        func players(_ view: NSView) -> [MotionPlayerNSView] { ((view as? MotionPlayerNSView).map { [$0] } ?? []) + view.subviews.flatMap(players) }
+        func player(_ w: NSWindow) -> MotionPlayerNSView? { players(w.contentView!).first }
+        func animating(_ w: NSWindow) -> Bool { player(w).map { $0.isShowingVideo && $0.isPlaying } ?? false }
+        /// Waits until the surfaces show `expected` (mini, desktop, unified), then reports what they show.
+        func surfaces(_ expected: [Bool], _ message: String, file: StaticString = #filePath, line: UInt = #line) async {
+            var shown: [Bool] = []
+            for _ in 0..<120 {
+                try? await Task.sleep(for: .milliseconds(25))
+                shown = [mini, desktop, unified].map(animating)
+                if shown == expected { break }
+            }
+            XCTAssertEqual(shown, expected, message, file: file, line: line)
+        }
+
+        play("A", "Song", album: "Album")
+        await surfaces([false, false, false], "all switches off: static everywhere")
+        store.settings.animatedArtworkMini = true
+        await surfaces([true, false, false], "Mini Player alone")
+        store.settings.animatedArtworkMini = false
+        store.settings.animatedArtworkDesktop = true
+        await surfaces([false, true, false], "Desktop alone (Square)")
+        store.settings.miniDesktopLayout = .rounded
+        await surfaces([false, true, false], "Desktop alone (Rounded)")
+        store.settings.miniDesktopLayout = .spinningVinyl
+        await surfaces([false, false, false], "a disc layout stays static")
+        store.settings.miniDesktopLayout = .square
+        store.settings.animatedArtworkDesktop = false
+        store.settings.animatedArtworkUnified = true
+        await surfaces([false, false, true], "Unified Player alone")
+        XCTAssertTrue(player(unified)?.fileName?.hasSuffix("_2048x2732.mp4") == true, "portrait beside the lyrics")
+        store.settings.animatedArtworkMini = true
+        store.settings.animatedArtworkDesktop = true
+        await surfaces([true, true, true], "all three at once")
+        XCTAssertEqual(player(mini)?.fileName, player(desktop)?.fileName, "one cached file serves both")
+
+        // Saved switches come back on relaunch.
+        let relaunched = SettingsStore(defaults: defaults, key: "settings").settings
+        XCTAssertEqual([relaunched.animatedArtworkMini, relaunched.animatedArtworkUnified, relaunched.animatedArtworkDesktop], [true, true, true])
+
+        // Visibility and the music's own state.
+        desktop.orderOut(nil)
+        await surfaces([true, false, true], "a hidden window pauses only its own animation")
+        XCTAssertNotNil(player(desktop), "paused, not torn down")
+        desktop.orderFrontRegardless()
+        await surfaces([true, true, true], "shown again, it plays again")
+        play("A", "Song", album: "Album", playing: false)
+        await surfaces([false, false, false], "music paused: every animation holds its frame")
+        play("A", "Song", album: "Album")
+        await surfaces([true, true, true], "music resumed")
+        try? await Task.sleep(for: .seconds(2.3))
+        XCTAssertGreaterThanOrEqual(player(mini)?.loops ?? 0, 1, "the 2 s loop came round")
+
+        // Songs without an animated cover, and rapid switching: never a previous album's animation.
+        play("B", "Other", album: "Plain")
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue([mini, desktop, unified].allSatisfy { player($0) == nil }, "gone at once for a song without one")
+        for (index, id) in ["A", "B", "A", "B", "B", "A", "B"].enumerated() {
+            if id == "A" { play("A\(index)", "Song", album: "Album") } else { play("B\(index)", "Other", album: "Plain") }
+            try? await Task.sleep(for: .milliseconds(20))
+            if id == "B" { XCTAssertTrue([mini, desktop, unified].allSatisfy { player($0) == nil }, "switch \(index)") }
+        }
+        await surfaces([false, false, false], "settled on a song without an animated cover")
+
+        // Off while playing: everything goes.
+        play("A", "Song", album: "Album")
+        await surfaces([true, true, true], "back on a song with one")
+        store.settings.animatedArtworkMini = false
+        store.settings.animatedArtworkUnified = false
+        store.settings.animatedArtworkDesktop = false
+        await surfaces([false, false, false], "every switch off while playing")
+        _ = service
     }
 }

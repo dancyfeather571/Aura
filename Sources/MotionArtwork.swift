@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import CryptoKit
+import OSLog
 import SQLite3
 import SwiftUI
 
@@ -34,7 +35,12 @@ final class MotionArtworkModel {
 
 /// Finds which album edition is playing and whether Music has its motion cover. The edition comes from the song Music
 /// itself requested for playback (its catalog `url` names the album), so a deluxe, clean or explicit twin with the
-/// same title is never mistaken for it. The cache layout is private to Music; when it can't be read, nothing is found.
+/// same title is never mistaken for it. The cache layout is private to Music; when it can't be read, nothing new is
+/// learned.
+///
+/// Music trims its URL cache whenever it likes, motion covers included, so what's read from it is remembered here
+/// (album covers, and which album each played song belongs to) and survives that and a relaunch. The same rules
+/// apply to the memory as to the cache: it only ever holds what Music itself fetched.
 actor AppleMusicMotionCache {
     static let shared = AppleMusicMotionCache()
 
@@ -45,7 +51,7 @@ actor AppleMusicMotionCache {
         var duration: TimeInterval
     }
 
-    struct Album: Equatable {
+    struct Album: Codable, Equatable {
         let id: String
         let artist: String
         let name: String
@@ -54,31 +60,40 @@ actor AppleMusicMotionCache {
         var hasMotion: Bool { square != nil || tall != nil }
     }
 
-    private struct Song { let name, artist, album: String; let duration: TimeInterval?; let albumID: String }
-    private struct Entry { var stamp: String; var songs: [Song]; var albums: [Album] }
+    private struct Song: Codable { let name, artist, album: String; let duration: TimeInterval?; let albumID: String; var stamp: String }
+    /// When an album or song was last seen in Music's cache: the oldest go first once the memory is full.
+    private struct Seen<T: Codable>: Codable { var item: T; var stamp: String }
+    private struct Memory: Codable {
+        var albums: [String: Seen<Album>] = [:]
+        var songs: [String: Song] = [:]
+    }
 
     private let root: URL
-    /// Responses already decoded, by row: each is read once.
-    private var entries: [Int64: Entry] = [:]
+    private let index: URL?
+    private static let limit = 5000
+    /// Music's cache rows already read: each is read once.
+    private var read = Set<Int64>()
+    private var memory: Memory?
 
-    init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.apple.Music")) {
+    init(root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.apple.Music"),
+         index: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("com.alemartinez.Auralis/motion-index.json")) {
         self.root = root
+        self.index = index
     }
 
     func album(for track: Track) -> Album? {
-        guard load() else { return nil }
-        let albums = entries.values.flatMap(\.albums)
+        var memory = self.memory ?? index.flatMap { try? JSONDecoder().decode(Memory.self, from: Data(contentsOf: $0)) } ?? Memory()
+        if learn(into: &memory) { save(&memory) }
+        self.memory = memory
+        let albums = memory.albums.values.map(\.item)
         // The exact recording, as Music requested it for playback; its album is the edition that's playing.
         // ponytail: the newest request wins when both a clean and an explicit edition were played; the track's own
         // catalog ID would settle it, but Music's AppleScript doesn't expose it.
-        var newest: (stamp: String, albumID: String)?
-        for entry in entries.values {
-            for song in entry.songs where Self.same(song, track) && entry.stamp >= (newest?.stamp ?? "") {
-                newest = (entry.stamp, song.albumID)
-            }
-        }
-        if let newest { return albums.first { $0.id == newest.albumID && $0.hasMotion } }
-        // No record of the song: only an album whose every same-titled edition here has the very same motion cover.
+        var newest: Song?
+        for song in memory.songs.values where Self.same(song, track) && song.stamp >= (newest?.stamp ?? "") { newest = song }
+        if let newest { return memory.albums[newest.albumID].map(\.item).flatMap { $0.hasMotion ? $0 : nil } }
+        // No record of the song: only an album whose every same-titled edition seen has the very same motion cover.
         let fold = AppleMusicLyricsCache.fold
         let titled = albums.filter { fold($0.name) == fold(track.album) && Self.sameArtist($0.artist, track.artist) }
         guard let first = titled.first(where: { $0.hasMotion }),
@@ -93,6 +108,38 @@ actor AppleMusicMotionCache {
         return fold(song.name) == fold(track.title) && fold(song.artist) == fold(track.artist) && fold(song.album) == fold(track.album)
     }
 
+    /// Adds what Music's cache has gained since the last look. Returns whether anything changed.
+    private func learn(into memory: inout Memory) -> Bool {
+        var changed = false
+        for (stamp, songs, albums) in newResponses() {
+            for album in albums {
+                // A response that didn't ask for motion covers doesn't erase one already known.
+                if let known = memory.albums[album.id], known.item.hasMotion, !album.hasMotion { continue }
+                if memory.albums[album.id]?.item != album { changed = true }
+                memory.albums[album.id] = Seen(item: album, stamp: stamp)
+            }
+            for var song in songs {
+                song.stamp = stamp
+                let key = [song.albumID, song.name, song.artist, song.album, song.duration.map { String(Int($0.rounded())) } ?? ""]
+                    .joined(separator: "|")
+                if stamp > memory.songs[key]?.stamp ?? "" { memory.songs[key] = song; changed = true }
+            }
+        }
+        return changed
+    }
+
+    private func save(_ memory: inout Memory) {
+        if memory.albums.count > Self.limit {
+            memory.albums = Dictionary(uniqueKeysWithValues: memory.albums.sorted { $0.value.stamp > $1.value.stamp }.prefix(Self.limit).map { ($0.key, $0.value) })
+        }
+        if memory.songs.count > Self.limit {
+            memory.songs = Dictionary(uniqueKeysWithValues: memory.songs.sorted { $0.value.stamp > $1.value.stamp }.prefix(Self.limit).map { ($0.key, $0.value) })
+        }
+        guard let index, let data = try? JSONEncoder().encode(memory) else { return }
+        try? FileManager.default.createDirectory(at: index.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: index, options: .atomic)
+    }
+
     /// "Kali Uchis" plays "Kali Uchis & Peso Pluma": one artist's words inside the other's.
     static func sameArtist(_ a: String, _ b: String) -> Bool {
         func words(_ s: String) -> String {
@@ -103,26 +150,25 @@ actor AppleMusicMotionCache {
         return x.count > 2 && y.count > 2 && (x.contains(y) || y.contains(x))
     }
 
-    /// Decodes the catalog responses added since the last call and forgets evicted ones. `false` if unreadable.
-    private func load() -> Bool {
+    /// The catalog responses Music's cache has gained since the last call (none if it can't be read).
+    private func newResponses() -> [(stamp: String, songs: [Song], albums: [Album])] {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         let path = root.appendingPathComponent("Cache.db").path
-        guard FileManager.default.isReadableFile(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return false }
+        guard FileManager.default.isReadableFile(atPath: path), sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
         sqlite3_busy_timeout(db, 250)
         var statement: OpaquePointer?
+        // Catalog pages, and Home's shelves (`/v1/me/recommendations`), which carry motion covers too.
         let sql = """
             SELECT r.entry_ID, r.time_stamp, d.isDataOnFS, d.receiver_data FROM cfurl_cache_response r
             JOIN cfurl_cache_receiver_data d USING(entry_ID) WHERE r.request_key LIKE 'https://amp-api%/v1/%'
             """
-        // Catalog pages, and Home's shelves (`/v1/me/recommendations`), which carry motion covers too.
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
-        var live = Set<Int64>()
+        var found: [(String, [Song], [Album])] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             let id = sqlite3_column_int64(statement, 0)
-            live.insert(id)
-            guard entries[id] == nil else { continue }
+            guard read.insert(id).inserted else { continue }
             let stamp = sqlite3_column_text(statement, 1).map { String(cString: $0) } ?? ""
             let bytes = sqlite3_column_blob(statement, 3), count = Int(sqlite3_column_bytes(statement, 3))
             var body = bytes.map { Data(bytes: $0, count: count) } ?? Data()
@@ -132,15 +178,15 @@ actor AppleMusicMotionCache {
                       let data = try? Data(contentsOf: root.appendingPathComponent("fsCachedData").appendingPathComponent(name)) else { continue }
                 body = data
             }
-            entries[id] = Self.decode(body, stamp: stamp)
+            let (songs, albums) = Self.decode(body)
+            found.append((stamp, songs, albums))
         }
-        entries = entries.filter { live.contains($0.key) }
-        return true
+        return found
     }
 
     /// Every song (with the album its catalog link names) and every album in one response, wherever they're nested.
-    private static func decode(_ data: Data, stamp: String) -> Entry {
-        var entry = Entry(stamp: stamp, songs: [], albums: [])
+    private static func decode(_ data: Data) -> (songs: [Song], albums: [Album]) {
+        var entry: (songs: [Song], albums: [Album]) = ([], [])
         func walk(_ object: Any) {
             if let d = object as? [String: Any] {
                 if let a = d["attributes"] as? [String: Any], let name = a["name"] as? String, let id = d["id"] as? String {
@@ -149,7 +195,7 @@ actor AppleMusicMotionCache {
                         if let link = (a["url"] as? String).flatMap(URLComponents.init(string:)), link.path.contains("/album/"),
                            let album = link.path.split(separator: "/").last.map(String.init), album.allSatisfy(\.isNumber) {
                             entry.songs.append(Song(name: name, artist: a["artistName"] as? String ?? "", album: a["albumName"] as? String ?? "",
-                                                    duration: (a["durationInMillis"] as? Double).map { $0 / 1000 }, albumID: album))
+                                                    duration: (a["durationInMillis"] as? Double).map { $0 / 1000 }, albumID: album, stamp: ""))
                         }
                     case "albums":
                         let video = a["editorialVideo"] as? [String: Any] ?? [:]
@@ -177,7 +223,8 @@ actor AppleMusicMotionCache {
 /// One rendition per motion cover and size, kept on disk (newest used first, oldest evicted past the limit) so a
 /// cover plays again without the network, offline included.
 actor MotionVideoCache {
-    static let shared = MotionVideoCache()
+    /// Replaceable so tests can point the players at a fixture folder.
+    static var shared = MotionVideoCache()
 
     struct Variant: Equatable { let url: URL; let width, height, bandwidth: Int; let codec: String }
 
@@ -310,14 +357,17 @@ actor MotionVideoCache {
 /// Looks the current Apple Music track's album up in Music's cache while any surface uses animated covers; each
 /// surface shows it only with its own setting on.
 final class MotionArtworkService {
+    static let log = Logger(subsystem: "com.alemartinez.Auralis", category: "MotionArtwork")
     private let store: SettingsStore
     private let session: MusicSessionManager
+    private let cache: AppleMusicMotionCache
     private var trackID: String?
     private var task: Task<Void, Never>?
 
-    init(store: SettingsStore, session: MusicSessionManager) {
+    init(store: SettingsStore, session: MusicSessionManager, cache: AppleMusicMotionCache = .shared) {
         self.store = store
         self.session = session
+        self.cache = cache
         store.observe { [weak self] old, new in
             if old.motionArtworkWanted != new.motionArtworkWanted { DispatchQueue.main.async { self?.refresh() } }
         }
@@ -348,19 +398,22 @@ final class MotionArtworkService {
         trackID = snapshot.trackID
         task?.cancel()
         if model.current?.trackID != snapshot.trackID { model.current = nil }
-        let id = snapshot.trackID
+        let id = snapshot.trackID, cache = cache
         task = Task { @MainActor [weak self] in
             // Music records a song's request a moment after it starts; look again a couple of times, quietly.
             for delay in [0.0, 3.0, 10.0] {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
-                if let album = await AppleMusicMotionCache.shared.album(for: track) {
+                if let album = await cache.album(for: track) {
                     guard !Task.isCancelled, let self, self.session.current?.trackID == id else { return }
+                    Self.log.info("Animated cover for album \(album.id, privacy: .public): square \(album.square != nil, privacy: .public), tall \(album.tall != nil, privacy: .public)")
                     self.session.motion.current = MotionArtwork(trackID: id, albumID: album.id, square: album.square, tall: album.tall)
                     return
                 }
             }
-            if !Task.isCancelled { self?.task = nil }
+            guard !Task.isCancelled else { return }
+            Self.log.info("No animated cover for \(track.album, privacy: .private): static artwork")
+            self?.task = nil
         }
     }
 
@@ -475,7 +528,8 @@ final class MotionPlayerNSView: NSView {
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: file))
         ready = videoLayer.observe(\.isReadyForDisplay) { [weak self] layer, _ in
             DispatchQueue.main.async {
-                guard let self, layer.isReadyForDisplay, self.videoLayer.opacity == 0 else { return }
+                // Only for this file: a callback queued before `stop()` mustn't show a player that's since emptied.
+                guard let self, self.file == file, layer.isReadyForDisplay, self.videoLayer.opacity == 0 else { return }
                 // From the still to the first frame: the layer fades in over it.
                 let fade = CABasicAnimation(keyPath: "opacity")
                 fade.fromValue = 0
@@ -484,6 +538,7 @@ final class MotionPlayerNSView: NSView {
                 self.videoLayer.opacity = 1
                 self.videoLayer.add(fade, forKey: "fade")
                 self.onReady(true)
+                MotionArtworkService.log.info("First frame of \(self.file?.lastPathComponent ?? "-", privacy: .public)")
             }
         }
     }
@@ -520,7 +575,11 @@ final class MotionPlayerNSView: NSView {
     /// Plays only while the music plays and the window is visible; hidden or covered, it holds its frame and costs nothing.
     private func apply() {
         let visible = window?.occlusionState.contains(.visible) == true && !isHiddenOrHasHiddenAncestor
-        if playing && visible && looper != nil { player.play() } else { player.pause() }
+        let play = playing && visible && looper != nil
+        if play != isPlaying {
+            MotionArtworkService.log.debug("\(play ? "Playing" : "Paused", privacy: .public) \(self.file?.lastPathComponent ?? "-", privacy: .public) (music \(self.playing ? "playing" : "paused", privacy: .public), window \(visible ? "visible" : "hidden", privacy: .public))")
+        }
+        if play { player.play() } else { player.pause() }
     }
 
     deinit {
