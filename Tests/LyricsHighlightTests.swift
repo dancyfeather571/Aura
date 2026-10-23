@@ -303,6 +303,34 @@ final class LyricsHighlightTests: XCTestCase {
         }
     }
 
+    func testSwellSizeSetsHowFarHeldNotesGrow() throws {
+        let line = LRC.parse("[00:10.00]<00:10.00>Ooooooh<00:13.00>")[0]
+        func peak(_ swell: Double) throws -> CGFloat {
+            var s = Settings()
+            s.lyricsSwellSize = swell
+            let word = try XCTUnwrap(lineView(line, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 11, playing: true))
+                .stage.sublayers?.first)
+            guard let hold = word.animation(forKey: "hold") as? CAKeyframeAnimation else { return 1 }
+            XCTAssertEqual(word.zPosition, 1, "a swelling word sits over its neighbors")
+            return try XCTUnwrap(hold.values?[1] as? NSValue).caTransform3DValue.m11
+        }
+        XCTAssertEqual(try peak(0.08), 1 + min(0.08, 0.03 + 0.012 * 3), accuracy: 0.0001, "the default is the original swell")
+        XCTAssertEqual(try peak(0.5), 1 + 0.5 * (0.03 + 0.012 * 3) / 0.08, accuracy: 0.0001, "a 3 s note: most of the way; 4 s and longer reach the full size")
+        XCTAssertEqual(try peak(0), 1, "0% doesn't swell")
+        var s = Settings()
+        s.lyricsSwellSize = 0.4
+        let two = LRC.parse("[00:10.00]<00:10.00>Ooooooh<00:14.00> <00:14.10>hold<00:14.50>")[0]
+        let words = try XCTUnwrap(lineView(two, look: LyricLook(s, artwork: nil, reduceMotion: false), playback: snapshot(at: 11, playing: true)).stage.sublayers)
+        let room = try XCTUnwrap(words[1].animation(forKey: "room-0") as? CAKeyframeAnimation, "the next word moves aside")
+        XCTAssertEqual(try XCTUnwrap(room.values?[1] as? CGFloat), 0.4 * 0.975 * (words[0].bounds.width - 2 * ceil(17 * 0.7)), accuracy: 0.5,
+                       "by exactly the growth, leading-aligned")
+        var big = Settings()
+        big.lyricsSwellSize = 0.6
+        XCTAssertGreaterThan(LyricLook(big, artwork: nil, reduceMotion: false).lineSpacing, LyricLook(Settings(), artwork: nil, reduceMotion: false).lineSpacing,
+                             "lines move apart so a big swell doesn't reach the next line")
+        XCTAssertEqual(LyricLook(Settings(), artwork: nil, reduceMotion: false).lineSpacing, 17 * 0.6, "default spacing unchanged")
+    }
+
     /// The fill crosses each word over exactly its own time: rapid words quickly, held words slowly, and a pause
     /// between words isn't filled.
     func testFillFollowsTheSingersPacing() throws {
@@ -345,6 +373,11 @@ final class LyricsHighlightRenderTests: XCTestCase {
         settings.lyricsColor = .artwork
         frame(words, next: 16, at: 11.4)
         frame(held, next: 26, at: 21.8)
+        settings = Settings()
+        for swell in [0.2, 0.4, 0.6] {
+            settings.lyricsSwellSize = swell
+            frame(held, next: 26, at: 22.3)
+        }
         settings = Settings()
         settings.lyricsAlignment = .center
         for (i, line) in real.prefix(3).enumerated() {

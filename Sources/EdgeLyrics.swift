@@ -178,7 +178,7 @@ private struct EdgeLyricLines: View {
             if case .synced(let lines, _) = session.lyrics.state, let current = session.current {
                 let playback = session.lyrics.playback(current)
                 FollowingLyrics(lines: lines, playback: playback) { i in
-                    VStack(alignment: .leading, spacing: e.fontSize * 0.35) {
+                    VStack(alignment: .leading, spacing: e.fontSize * 0.35 + look.lineSpacing - look.size * 0.6) {
                         Group {
                             if let i {
                                 LyricLineView(line: lines[i], next: i + 1 < lines.count ? lines[i + 1].time : nil, look: look, playback: playback)

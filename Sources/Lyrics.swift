@@ -723,7 +723,7 @@ private struct SyncedLines: View {
         GeometryReader { proxy in
             ScrollViewReader { scroller in
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: look.centered ? .center : .leading, spacing: look.size * 0.6) {
+                    VStack(alignment: look.centered ? .center : .leading, spacing: look.lineSpacing) {
                         ForEach(lines.indices, id: \.self) { i in
                             LyricLineView(line: lines[i], next: i + 1 < lines.count ? lines[i + 1].time : nil, look: look,
                                           playback: i == current ? playback : nil)

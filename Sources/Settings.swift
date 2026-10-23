@@ -302,6 +302,8 @@ struct Settings: Codable, Equatable {
     var lyricsScale = true
     /// Held notes swell, glow and pulse while sung (needs lyrics with word end times).
     var lyricsSustain = true
+    /// How much a held note enlarges at most (0.08 = 8%).
+    var lyricsSwellSize = 0.08
     var lyricsColor = LyricColor.automatic
     var lyricsHex = "#FFD60A"
     var lyricsWeight = LyricWeight.bold
@@ -346,6 +348,7 @@ struct Settings: Codable, Equatable {
     static let lyricsFontRange = 12.0...30.0
     static let notifyDurationRange = 1.0...5.0
     static let lyricsOffsetRange = -2000.0...2000.0
+    static let lyricsSwellRange = 0.0...0.6
     static let notchWingRange = 40.0...200.0
     static let notchExtraHeightRange = 0.0...16.0
     static let notchExpandedWidthRange = 320.0...560.0

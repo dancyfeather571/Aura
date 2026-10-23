@@ -24,6 +24,8 @@ struct LyricLook: Equatable {
     var animation: LyricAnimation
     /// Held notes swell a little while their glow follows the voice (word timing with end times only).
     var sustain: Bool
+    /// How much a held note enlarges at most: 0.08 = 8%.
+    var swell: Double
     /// 0...1: how soft the highlight's edge is and how gently lines and words ease in and out. Never moves timing.
     var smoothness: Double
 
@@ -44,6 +46,7 @@ struct LyricLook: Equatable {
         scale = s.lyricsScale && !still
         animation = still ? .still : s.lyricsAnimation
         sustain = s.lyricsSustain && !still
+        swell = min(max(s.lyricsSwellSize, Settings.lyricsSwellRange.lowerBound), Settings.lyricsSwellRange.upperBound)
         smoothness = min(max(s.lyricsSmoothness, 0), 1)
     }
 
@@ -54,6 +57,9 @@ struct LyricLook: Equatable {
         guard let design = designs[design], let descriptor = font.fontDescriptor.withDesign(design) else { return font }
         return NSFont(descriptor: descriptor, size: size) ?? font
     }
+
+    /// Room between lines so a swelling word never reaches the next line: the default swell fits the usual spacing.
+    var lineSpacing: CGFloat { size * (0.6 + 0.6 * CGFloat(sustain ? max(0, swell - 0.08) : 0)) }
 }
 
 // MARK: - Layout
@@ -194,6 +200,7 @@ final class LyricLineLayerView: NSView {
         let fill = CALayer()
         let boost = CALayer()
         let mask = CAGradientLayer()
+        var row = 0
     }
 
     /// Holds everything, scaled up a little while the line is sung.
@@ -421,7 +428,8 @@ final class LyricLineLayerView: NSView {
             while upper > note.range.lowerBound, text[upper - 1] == 32 || text[upper - 1] == 9 { upper -= 1 }
             let from = min(max(CTLineGetOffsetForStringIndex(row.line, note.range.lowerBound, nil), 0), row.width)
             let to = min(max(CTLineGetOffsetForStringIndex(row.line, upper, nil), from), row.width)
-            let word = LitWord()
+            var word = LitWord()
+            word.row = r
             for layer in [word.layer, word.dim, word.bright, word.glow, word.fill, word.boost] { layer.actions = Self.still }
             word.layer.frame = CGRect(x: row.x + from, y: layout.size.height - CGFloat(r + 1) * layout.rowHeight,
                                       width: to - from + pad * 2, height: layout.rowHeight + pad * 2)
@@ -455,6 +463,39 @@ final class LyricLineLayerView: NSView {
             stage.addSublayer(word.layer)
             return word
         }
+        makeRoom(notes: LyricSweep.notes(line, next: next))
+    }
+
+    /// How a held note swells: its peak scale and keyframe times over `span` seconds from its start, or nil.
+    private func swell(_ note: LyricNote) -> (grow: CGFloat, keyTimes: [NSNumber], span: TimeInterval)? {
+        guard let look, note.held, look.sustain, look.swell > 0 else { return nil }
+        let duration = max(note.end - note.start, 0.01)
+        // Longer notes swell further, up to Swell Size. At the default 8% this is the original swell.
+        let grow = 1 + look.swell * min(1, (0.03 + 0.012 * duration) / 0.08)
+        // Grows over most of the note, stays there to its end, then settles back.
+        let span = duration + ease(0.4 + look.swell)
+        return (grow, [0, NSNumber(value: duration * 0.7 / span), NSNumber(value: duration / span), 1], span)
+    }
+
+    /// The rest of a held note's row moves aside while it swells, so it never covers its neighbors: rightward from a
+    /// leading-aligned word, both ways from a centered one. Additive, on the same clock as the swell.
+    private func makeRoom(notes: [LyricNote]) {
+        guard let look, words.count == notes.count else { return }
+        let anchor: CGFloat = look.centered ? 0.5 : 0
+        for (i, note) in notes.enumerated() {
+            guard let swell = swell(note) else { continue }
+            let width = words[i].layer.bounds.width - pad * 2, extra = (swell.grow - 1) * width
+            for (j, word) in words.enumerated() where word.row == words[i].row {
+                let shift = j == i ? extra * (0.5 - anchor) : j < i ? -extra * anchor : extra * (1 - anchor)
+                guard abs(shift) > 0.01 else { continue }
+                let room = timed(CAKeyframeAnimation(keyPath: "position.x"), at: note.start, duration: swell.span)
+                room.isAdditive = true
+                room.values = [0, shift, shift, 0]
+                room.keyTimes = swell.keyTimes
+                room.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeInEaseOut)]
+                word.layer.add(room, forKey: "room-\(i)")
+            }
+        }
     }
 
     /// The word being sung glows a little brighter from its start to its end, then lets go. A held note (one the
@@ -474,15 +515,16 @@ final class LyricLineLayerView: NSView {
             glow.keyTimes = [0, NSNumber(value: rise / total), NSNumber(value: duration / total), 1]
             word.boost.add(glow, forKey: "current")
         }
-        guard held else { return }
-        let grow = 1 + min(0.08, 0.03 + 0.012 * duration)
-        var raised = CATransform3DMakeTranslation(0, look.size * 0.07, 0)
-        raised = CATransform3DScale(raised, grow, grow, 1)
-        let swell = timed(CAKeyframeAnimation(keyPath: "transform"), at: note.start, duration: total)
-        swell.values = [CATransform3DIdentity, raised, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
-        swell.keyTimes = [0, NSNumber(value: duration / total), 1]
-        swell.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        guard held, let shape = swell(note) else { return }
+        var raised = CATransform3DMakeTranslation(0, look.size * 0.07 * min(1, look.swell / 0.08), 0)
+        raised = CATransform3DScale(raised, shape.grow, shape.grow, 1)
+        let swell = timed(CAKeyframeAnimation(keyPath: "transform"), at: note.start, duration: shape.span)
+        swell.values = [CATransform3DIdentity, raised, raised, CATransform3DIdentity].map { NSValue(caTransform3D: $0) }
+        swell.keyTimes = shape.keyTimes
+        swell.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeInEaseOut)]
         word.layer.add(swell, forKey: "hold")
+        // Over its neighbors, not under them.
+        word.layer.zPosition = 1
     }
 
     // MARK: Playback

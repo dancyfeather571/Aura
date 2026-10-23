@@ -1181,6 +1181,10 @@ private struct LyricAnimationSection: View {
             }
             if s.lyricsAnimation == .sweep {
                 Toggle("Swell held notes", isOn: $store.settings.lyricsSustain)
+                if s.lyricsSustain {
+                    SliderRow(title: "Swell size", value: $store.settings.lyricsSwellSize, range: Settings.lyricsSwellRange, step: 0.01,
+                              format: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" })
+                }
             }
             SliderRow(title: "Glow", value: $store.settings.lyricsGlow, range: 0...1, step: 0.05,
                       format: { $0 == 0 ? "Off" : "\(Int(($0 * 100).rounded()))%" })
