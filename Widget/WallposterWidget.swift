@@ -56,14 +56,6 @@ struct WallposterProvider: AppIntentTimelineProvider {
     }
 }
 
-extension PosterStyle {
-    /// What the system shows behind the poster, and alone where it removes widget backgrounds.
-    var containerColor: NSColor {
-        if artworkOnly { return .black }
-        return frame ? frameColor : background.color(artwork: nil)
-    }
-}
-
 /// Clicking the poster opens its design in Auralis.
 private struct WallposterEntryView: View {
     let entry: WallposterEntry
@@ -71,13 +63,8 @@ private struct WallposterEntryView: View {
 
     var body: some View {
         PosterView(track: entry.track, artwork: entry.artwork, style: entry.style)
-            .containerBackground(for: .widget) {
-                if PosterScene(size: family.posterSize, style: entry.style).fills {
-                    Color(nsColor: entry.style.containerColor)
-                } else {
-                    PosterWall()
-                }
-            }
+            // The frame's own color: no separate card shows around the poster.
+            .containerBackground(for: .widget) { Color(nsColor: entry.style.containerColor) }
             .widgetURL(WallposterLink.edit(design: entry.designID, family: family))
     }
 }

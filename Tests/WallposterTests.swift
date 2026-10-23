@@ -9,70 +9,82 @@ final class WallposterTests: XCTestCase {
         return WallposterLayout(size: CGSize(width: width, height: height), style: style)
     }
 
-    func testLargePosterShowsEveryLineAndMoreWhitespace() {
-        let small = layout(200, 280), large = layout(600, 840)
-        XCTAssertEqual(large.lines, [.title, .artist, .album, .details])
-        XCTAssertGreaterThan(large.padding, small.padding)
-        XCTAssertGreaterThan(large.titleSize, small.titleSize)
+    func layout(_ family: WidgetFamily, _ edit: (inout PosterStyle) -> Void = { _ in }) -> WallposterLayout {
+        layout(family.posterSize.width, family.posterSize.height, edit)
     }
 
-    func testSmallWidgetKeepsOnlyTitleAndArtist() {
-        let l = layout(170, 170)
-        XCTAssertFalse(l.horizontal)
-        XCTAssertEqual(l.lines, [.title, .artist])
-    }
-
-    func testWideWidgetsSetTheTypeBesideTheArtwork() {
-        for (w, h) in [(364.0, 170.0), (760, 360)] {
-            let l = layout(w, h)
-            XCTAssertTrue(l.horizontal, "\(w)×\(h)")
-            XCTAssertEqual(l.lines.prefix(2), [.title, .artist])
+    func testThePosterIsTheWidgetFromEdgeToEdge() {
+        for family in WidgetFamily.posterFamilies {
+            let l = layout(family)
+            let size = family.posterSize
+            XCTAssertEqual(l.paper.width + l.frame * 2, size.width, family.title)
+            XCTAssertEqual(l.paper.height + l.frame * 2, size.height, family.title)
+            XCTAssertEqual(l.frame, PosterStyle().frameThickness, "The frame is the outermost band: \(family.title)")
         }
-        XCTAssertEqual(layout(760, 360).lines, [.title, .artist, .album, .details])
     }
 
-    func testShortPosterShrinksArtworkForTitleAndArtist() {
-        let l = layout(300, 240)
-        XCTAssertFalse(l.horizontal)
-        XCTAssertEqual(l.lines, [.title, .artist])
-        XCTAssertLessThan(l.artSide, 300 - (l.frame + l.padding) * 2)
+    func testLargeAndSmallSetTheDetailsBeneathFullWidthArtwork() {
+        for family in [WidgetFamily.systemSmall, .systemLarge] {
+            let l = layout(family)
+            XCTAssertFalse(l.beside, family.title)
+            XCTAssertEqual(l.art.width, l.paper.width - l.padding * 2, "Artwork spans the paper: \(family.title)")
+            XCTAssertGreaterThan(l.info.minY, l.art.maxY, family.title)
+            XCTAssertEqual(l.lines.prefix(2), [.title, .artist], family.title)
+        }
+        XCTAssertEqual(layout(.systemLarge).lines, [.title, .artist, .rule, .album, .details])
     }
 
-    func testTinyPosterIsArtworkAlone() {
-        XCTAssertEqual(layout(140, 140) { $0.frameThickness = 24 }.lines, [])
-        XCTAssertEqual(layout(160, 120).lines, [], "No 30-point column of type beside the artwork")
+    func testWideSizesPutTheDetailsBesideUnlessAskedForBelow() {
+        for family in [WidgetFamily.systemMedium, .systemExtraLarge] {
+            let fitted = layout(family)
+            XCTAssertTrue(fitted.beside, family.title)
+            XCTAssertEqual(fitted.art.width, fitted.art.height, "Square cover beside: \(family.title)")
+            let below = layout(family) { $0.infoPlacement = .below }
+            XCTAssertFalse(below.beside, family.title)
+            XCTAssertEqual(below.art.width, below.paper.width - below.padding * 2)
+            XCTAssertEqual(below.lines.prefix(2), [.title, .artist], family.title)
+        }
     }
 
-    func testEverythingFitsInsideThePoster() {
-        for (w, h) in [(140.0, 140.0), (170, 170), (364, 170), (364, 382), (760, 382), (200, 280), (900, 1200), (900, 160)] {
-            for frame in [true, false] {
-                let l = layout(w, h) { $0.frame = frame; $0.frameThickness = 24 }
-                let inner = CGSize(width: w - (l.frame + l.padding) * 2, height: h - (l.frame + l.padding) * 2)
-                if l.horizontal {
-                    XCTAssertLessThanOrEqual(l.artSide, inner.height + 0.5)
-                    XCTAssertLessThanOrEqual(l.textHeight, inner.height + 0.5, "\(w)×\(h) frame \(frame)")
-                    XCTAssertLessThanOrEqual(l.artSide + l.gap, inner.width)
-                } else {
-                    let used = l.artSide + (l.lines.isEmpty ? 0 : l.gap + l.textHeight)
-                    XCTAssertLessThanOrEqual(used, inner.height + 0.5, "\(w)×\(h) frame \(frame)")
-                    XCTAssertLessThanOrEqual(l.artSide, inner.width + 0.5)
-                }
+    func testEverythingFitsOnThePaper() {
+        let sizes = WidgetFamily.posterFamilies.map(\.posterSize) + [CGSize(width: 140, height: 140), CGSize(width: 900, height: 160)]
+        for size in sizes {
+            for edit: (inout PosterStyle) -> Void in [{ _ in }, { $0.infoPlacement = .below }, { $0.frameThickness = 24; $0.infoSize = 1; $0.textScale = 1.3 },
+                                                      { $0.frameStyle = .gallery; $0.infoSize = 0 }] {
+                let l = layout(size.width, size.height, edit)
+                let paper = CGRect(origin: .zero, size: l.paper)
+                XCTAssertTrue(paper.insetBy(dx: -0.5, dy: -0.5).contains(l.art), "\(size) art \(l.art)")
+                XCTAssertTrue(paper.insetBy(dx: -0.5, dy: -0.5).contains(l.info), "\(size) info \(l.info)")
+                XCTAssertFalse(l.art.intersects(l.info), "\(size)")
+                XCTAssertLessThanOrEqual(l.textHeight, l.info.height + 0.5, "\(size)")
+                XCTAssertGreaterThanOrEqual(l.titleSize, WallposterLayout.minTitle)
             }
         }
     }
 
-    func testOptionalLinesCanBeTurnedOff() {
-        XCTAssertEqual(layout(600, 840) { $0.showAlbum = false; $0.showDetails = false }.lines, [.title, .artist])
+    func testExtraLinesGoBeforeTheTitleShrinks() {
+        let tight = layout(.systemLarge) { $0.infoSize = 0 }, roomy = layout(.systemLarge) { $0.infoSize = 1 }
+        XCTAssertLessThanOrEqual(tight.lines.count, roomy.lines.count)
+        XCTAssertEqual(tight.lines.prefix(2), [.title, .artist])
+        XCTAssertGreaterThanOrEqual(tight.titleSize, 14, "Title stays prominent; extras went first")
+        XCTAssertGreaterThan(layout(.systemLarge) { $0.textScale = 1.3 }.titleSize, layout(.systemLarge) { $0.textScale = 0.8 }.titleSize)
     }
 
-    func testFrameOffLeavesNoBand() {
-        XCTAssertEqual(layout(364, 382) { $0.frame = false }.frame, 0)
-        XCTAssertEqual(layout(364, 382) { $0.frameThickness = 16 }.frame, 16)
+    func testOptionalLinesAndSeparatorCanBeTurnedOff() {
+        XCTAssertEqual(layout(.systemLarge) { $0.showAlbum = false; $0.showDetails = false }.lines, [.title, .artist])
+        XCTAssertEqual(layout(.systemLarge) { $0.showRule = false }.lines, [.title, .artist, .album, .details])
+    }
+
+    func testFrameOffAndGalleryMat() {
+        XCTAssertEqual(layout(.systemLarge) { $0.frame = false }.frame, 0)
+        let flat = layout(.systemLarge) { $0.frameThickness = 12 }, gallery = layout(.systemLarge) { $0.frameThickness = 12; $0.frameStyle = .gallery }
+        XCTAssertLessThan(gallery.frame, flat.frame)
+        XCTAssertGreaterThan(gallery.padding, flat.padding)
     }
 
     func testArtworkOnlyIsJustTheCover() {
         let l = layout(364, 170) { $0.artworkOnly = true }
-        XCTAssertEqual(l.artSide, 170)
+        XCTAssertEqual(l.art, CGRect(x: 0, y: 0, width: 364, height: 170))
         XCTAssertEqual(l.frame, 0)
         XCTAssertEqual(l.lines, [])
     }
@@ -266,72 +278,23 @@ final class WallposterDesignTests: XCTestCase {
     }
 }
 
-final class PosterSceneTests: XCTestCase {
-    func scene(_ family: WidgetFamily, _ edit: (inout PosterStyle) -> Void = { _ in }) -> (PosterScene, CGRect) {
-        var style = PosterStyle()
-        edit(&style)
-        return (PosterScene(size: family.posterSize, style: style), CGRect(origin: .zero, size: family.posterSize))
-    }
-
-    func testSmallFillsTheWidget() {
-        let (s, bounds) = scene(.systemSmall)
-        XCTAssertTrue(s.fills)
-        XCTAssertEqual(s.poster, bounds)
-    }
-
-    func testLargeIsOneTallPosterCenteredWithAllItsType() {
-        let (s, bounds) = scene(.systemLarge)
-        XCTAssertFalse(s.fills)
-        XCTAssertNil(s.label)
-        XCTAssertEqual(s.poster.width / s.poster.height, PosterScene.ratio, accuracy: 0.01)
-        XCTAssertEqual(s.poster.midX, bounds.midX, accuracy: 1)
-        XCTAssertTrue(bounds.insetBy(dx: 8, dy: 8).contains(s.poster))
-        XCTAssertTrue(s.posterStyle.textInPoster)
-        XCTAssertEqual(WallposterLayout(size: s.poster.size, style: s.posterStyle).lines.prefix(2), [.title, .artist])
-    }
-
-    func testWideSizesHangAPrintBesideAWallLabel() {
-        for family in [WidgetFamily.systemMedium, .systemExtraLarge] {
-            let (s, bounds) = scene(family)
-            guard let label = s.label else { return XCTFail("\(family.title) has no label") }
-            XCTAssertGreaterThan(s.poster.height, s.poster.width, "\(family.title) poster is portrait")
-            XCTAssertFalse(s.posterStyle.textInPoster)
-            XCTAssertEqual(WallposterLayout(size: s.poster.size, style: s.posterStyle).lines, [])
-            XCTAssertFalse(label.intersects(s.poster))
-            XCTAssertTrue(bounds.contains(label) && bounds.contains(s.poster))
-            let type = WallposterLayout(label: label.size, lines: s.labelLines)
-            XCTAssertEqual(type.lines, [.title, .artist, .album, .details], family.title)
-            XCTAssertLessThanOrEqual(type.textHeight, label.height)
-        }
-    }
-
-    func testFillLayoutAndArtworkOnlyKeepTheWholeWidget() {
-        XCTAssertTrue(scene(.systemLarge) { $0.composition = .fill }.0.fills)
-        XCTAssertTrue(scene(.systemExtraLarge) { $0.artworkOnly = true }.0.fills)
-    }
-
-    func testGalleryHasASlimMouldingAndAWiderMat() {
-        let size = WidgetFamily.systemLarge.posterSize
-        var flat = PosterStyle()
-        flat.frameThickness = 12
-        var gallery = flat
-        gallery.frameStyle = .gallery
-        let a = WallposterLayout(size: size, style: flat), b = WallposterLayout(size: size, style: gallery)
-        XCTAssertLessThan(b.frame, a.frame)
-        XCTAssertGreaterThan(b.padding, a.padding)
-    }
-
-    func testOlderDesignsGetThePortraitLayoutAndAFlatFrame() throws {
-        let old = try JSONDecoder().decode(PosterDesign.self, from: Data(##"{"number":2,"frameHex":"#5C3D2B"}"##.utf8))
-        XCTAssertEqual(old.composition, .portrait)
-        XCTAssertEqual(old.frameStyle, .flat)
-        XCTAssertFalse(old.glass)
+final class PosterDesignStyleTests: XCTestCase {
+    func testOlderDesignsKeepTheirLookAndGetTheNewDefaults() throws {
+        let old = try JSONDecoder().decode(PosterDesign.self, from: Data(##"{"number":2,"frameHex":"#5C3D2B","composition":"portrait","shadow":0.7}"##.utf8))
+        XCTAssertEqual(old.frameHex, "#5C3D2B")
+        XCTAssertEqual(old.infoPlacement, .fitted)
+        XCTAssertEqual(old.infoSize, 0.5)
+        XCTAssertTrue(old.showRule)
         var d = PosterDesign()
         d.frameStyle = .framed
         d.glass = true
+        d.infoPlacement = .below
+        d.textScale = 1.2
         XCTAssertEqual(d.summary, "Paper, Black framed frame, glass")
         let style = d.style
         XCTAssertEqual(style.frameStyle, .framed)
         XCTAssertTrue(style.glass)
+        XCTAssertEqual(style.infoPlacement, .below)
+        XCTAssertEqual(style.textScale, 1.2)
     }
 }

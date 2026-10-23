@@ -188,12 +188,6 @@ struct WallposterEditorView: View {
         Form {
             Section {
                 Toggle("Artwork only", isOn: $edit.draft.artworkOnly)
-                if !edit.draft.artworkOnly {
-                    Picker("Layout", selection: $edit.draft.composition) {
-                        Text("Poster on a wall").tag(PosterComposition.portrait)
-                        Text("Fill the widget").tag(PosterComposition.fill)
-                    }
-                }
             }
             if !edit.draft.artworkOnly {
                 Section("Poster") {
@@ -203,8 +197,17 @@ struct WallposterEditorView: View {
                     Picker("Typeface", selection: $edit.draft.typeface) {
                         ForEach(PosterTypeface.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
+                }
+                Section("Song details") {
+                    Picker("Placement", selection: $edit.draft.infoPlacement) {
+                        Text("Below, or beside when wide").tag(PosterInfoPlacement.fitted)
+                        Text("Always below").tag(PosterInfoPlacement.below)
+                    }
+                    slider("Area", $edit.draft.infoSize)
+                    slider("Text size", $edit.draft.textScale, 0.8...1.3) { "\(Int(($0 * 100).rounded()))%" }
                     Toggle("Album name", isOn: $edit.draft.showAlbum)
                     Toggle("Length and player", isOn: $edit.draft.showDetails)
+                    Toggle("Separator line", isOn: $edit.draft.showRule)
                 }
                 Section("Frame") {
                     Picker("Frame", selection: frameChoice) {
@@ -223,9 +226,6 @@ struct WallposterEditorView: View {
                             .pickerStyle(.segmented)
                         }
                         slider("Recess", $edit.draft.recess)
-                    }
-                    if edit.draft.composition == .portrait {
-                        slider("Shadow", $edit.draft.shadow)
                     }
                 }
                 Section("Glass") {

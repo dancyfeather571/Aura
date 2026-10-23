@@ -44,14 +44,16 @@ struct PosterDesign: Codable, Equatable {
     var showAlbum = true
     var showDetails = true
     var typeface = PosterTypeface.system
-    var composition = PosterComposition.portrait
     var frameStyle = PosterFrameStyle.flat
     var depth = 0.5
     var recess = 0.4
-    var shadow = 0.5
     var glass = false
     var reflection = 0.5
     var glossy = true
+    var infoPlacement = PosterInfoPlacement.fitted
+    var infoSize = 0.5
+    var textScale = 1.0
+    var showRule = true
 
     static let thicknessRange = 2.0...24.0
     /// Framers' stock; any other color can be picked too.
@@ -63,8 +65,9 @@ struct PosterDesign: Codable, Equatable {
     var style: PosterStyle {
         PosterStyle(frame: frame, frameThickness: frameThickness.rounded(), frameColor: NSColor(hex: frameHex) ?? .black,
                     background: background, artworkOnly: artworkOnly, showAlbum: showAlbum, showDetails: showDetails,
-                    design: typeface.design, composition: composition, frameStyle: frameStyle, depth: depth, recess: recess,
-                    shadow: shadow, glass: glass, reflection: reflection, glossy: glossy)
+                    showRule: showRule, design: typeface.design, frameStyle: frameStyle, depth: depth, recess: recess,
+                    glass: glass, reflection: reflection, glossy: glossy, infoPlacement: infoPlacement, infoSize: infoSize,
+                    textScale: textScale)
     }
 
     var name: String { number > 0 ? "Poster \(number)" : "New Design" }
@@ -99,14 +102,16 @@ struct PosterDesign: Codable, Equatable {
         showAlbum = try c.decodeIfPresent(Bool.self, forKey: .showAlbum) ?? d.showAlbum
         showDetails = try c.decodeIfPresent(Bool.self, forKey: .showDetails) ?? d.showDetails
         typeface = (try? c.decodeIfPresent(PosterTypeface.self, forKey: .typeface)) ?? d.typeface
-        composition = (try? c.decodeIfPresent(PosterComposition.self, forKey: .composition)) ?? d.composition
         frameStyle = (try? c.decodeIfPresent(PosterFrameStyle.self, forKey: .frameStyle)) ?? d.frameStyle
         depth = try c.decodeIfPresent(Double.self, forKey: .depth) ?? d.depth
         recess = try c.decodeIfPresent(Double.self, forKey: .recess) ?? d.recess
-        shadow = try c.decodeIfPresent(Double.self, forKey: .shadow) ?? d.shadow
         glass = try c.decodeIfPresent(Bool.self, forKey: .glass) ?? d.glass
         reflection = try c.decodeIfPresent(Double.self, forKey: .reflection) ?? d.reflection
         glossy = try c.decodeIfPresent(Bool.self, forKey: .glossy) ?? d.glossy
+        infoPlacement = (try? c.decodeIfPresent(PosterInfoPlacement.self, forKey: .infoPlacement)) ?? d.infoPlacement
+        infoSize = try c.decodeIfPresent(Double.self, forKey: .infoSize) ?? d.infoSize
+        textScale = try c.decodeIfPresent(Double.self, forKey: .textScale) ?? d.textScale
+        showRule = try c.decodeIfPresent(Bool.self, forKey: .showRule) ?? d.showRule
     }
 }
 
