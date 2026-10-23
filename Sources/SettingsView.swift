@@ -1348,7 +1348,7 @@ private struct EdgeLyricsPane: View {
         let e = store.settings.edgeLyrics
         let screens = NSScreen.screens
         PaneForm {
-            PaneHeader(pane: .edgeLyrics, summary: "The line being sung, in a banner against the edge of your screen. Swipe it away with two fingers; swipe it back over the handle it leaves.",
+            PaneHeader(pane: .edgeLyrics, summary: "The line being sung, in a banner against the edge of your screen. Swipe it away with two fingers; swipe it back in near the handle it leaves.",
                        toggle: ("Show Edge Lyrics", $store.settings.edgeLyrics.enabled))
             if e.enabled {
                 Section("Display") {
@@ -1366,10 +1366,6 @@ private struct EdgeLyricsPane: View {
                             }
                         }
                     }
-                    SliderRow(title: "Width", value: $store.settings.edgeLyrics.width, range: EdgeLyricsSettings.widthRange)
-                    SliderRow(title: "Height", value: $store.settings.edgeLyrics.height, range: EdgeLyricsSettings.heightRange)
-                    SliderRow(title: "Vertical position", value: $store.settings.edgeLyrics.verticalPosition, range: 0...1, step: 0.01,
-                              format: { "\(Int(($0 * 100).rounded()))%" })
                     SliderRow(title: "Corner radius", value: $store.settings.edgeLyrics.cornerRadius, range: EdgeLyricsSettings.cornerRange)
                     SliderRow(title: "Background opacity", value: $store.settings.edgeLyrics.backgroundOpacity, range: 0...1, step: 0.05,
                               format: { "\(Int(($0 * 100).rounded()))%" })
@@ -1385,8 +1381,44 @@ private struct EdgeLyricsPane: View {
                     Toggle("Next line", isOn: $store.settings.edgeLyrics.showNext)
                 }
                 Section {
-                    Toggle("Always on top", isOn: $store.settings.edgeLyrics.alwaysOnTop)
+                    SliderRow(title: "Width", value: $store.settings.edgeLyrics.width, range: EdgeLyricsSettings.widthRange)
+                    SliderRow(title: "Height", value: $store.settings.edgeLyrics.height, range: EdgeLyricsSettings.heightRange)
+                    Button("Reset to Default Size") {
+                        store.settings.edgeLyrics.width = EdgeLyricsSettings().width
+                        store.settings.edgeLyrics.height = EdgeLyricsSettings().height
+                    }
+                    .disabled(e.width == EdgeLyricsSettings().width && e.height == EdgeLyricsSettings().height)
+                } header: {
+                    Text("Size")
+                } footer: {
+                    Note("Or drag the banner's inner side, top or bottom edge. It never gets shorter than its text and artwork need.")
+                }
+                Section {
+                    SliderRow(title: "Vertical position", value: $store.settings.edgeLyrics.verticalPosition, range: 0...1, step: 0.01,
+                              format: { "\(Int(($0 * 100).rounded()))%" })
+                    Toggle("Drag to reposition", isOn: $store.settings.edgeLyrics.dragToMove)
+                } header: {
+                    Text("Position")
+                } footer: {
+                    Note("0% is the bottom of the screen above the Dock, 100% the top below the menu bar. The same position is kept on either edge and on any display.")
+                }
+                Section {
                     Toggle("Two-finger swipe to hide and show", isOn: $store.settings.edgeLyrics.gestures)
+                    if e.gestures {
+                        Picker("Reveal zone", selection: $store.settings.edgeLyrics.revealZone) {
+                            Text("Handle only").tag(EdgeRevealZone.handle)
+                            Text("Medium").tag(EdgeRevealZone.medium)
+                            Text("Large").tag(EdgeRevealZone.large)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                } header: {
+                    Text("Gestures")
+                } footer: {
+                    Note("While hidden, a strip along the edge around the handle takes inward swipes and clicks: Medium is 64 points wide and a little taller than the banner, Large 96 points and much taller. Scrolling and clicking in that strip go to Edge Lyrics instead of the app beneath, so keep it small if an app's scroll bar sits there. Swipes elsewhere on screen never reach Auralis.")
+                }
+                Section {
+                    Toggle("Always on top", isOn: $store.settings.edgeLyrics.alwaysOnTop)
                     Toggle("Hide when nothing is playing", isOn: $store.settings.edgeLyrics.autoHide)
                     if e.autoHide {
                         SliderRow(title: "After", value: $store.settings.edgeLyrics.autoHideDelay, range: EdgeLyricsSettings.autoHideRange,
@@ -1396,7 +1428,7 @@ private struct EdgeLyricsPane: View {
                 } header: {
                     Text("Behavior")
                 } footer: {
-                    Note("Swipe toward the edge over the banner to slide it away; swipe inward over the handle it leaves, or click the handle, to bring it back. Swipes need a trackpad (or Magic Mouse); a mouse wheel can't swipe sideways, so use the handle. It never takes keyboard focus. Auto-hide waits until no timed lyrics have played for that long and brings the banner back when they play again, unless you hid it yourself.")
+                    Note("Swipe toward the edge over the banner to slide it away; swipe inward near the handle it leaves, or click there, to bring it back. Swipes need a trackpad (or Magic Mouse); a mouse wheel can't swipe sideways, so use the handle. It never takes keyboard focus. Auto-hide waits until no timed lyrics have played for that long and brings the banner back when they play again, unless you hid it yourself.")
                 }
                 LyricAnimationSection(store: store, session: session)
             }

@@ -3,7 +3,8 @@ import Observation
 import SwiftUI
 
 // Edge Lyrics: the current lyric line in a banner against the left or right edge of a screen. A two-finger swipe
-// toward the edge slides it away, leaving a small handle; swiping in over the handle (or clicking it) brings it back.
+// toward the edge slides it away, leaving a small handle; swiping in anywhere in the reveal zone around the handle
+// (or clicking there) brings it back. Dragging the banner moves it along the edge; dragging its edges resizes it.
 // The lines come from the same cursor and line view as the Lyrics Window, so it has no clock of its own.
 
 // MARK: - Layout
@@ -18,8 +19,17 @@ enum EdgeLayout {
     /// The strip left at the edge while hidden: wide enough to swipe or click on, barely there to look at.
     static let handle = CGSize(width: 44, height: 84)
 
+    /// How close to the banner's inner side, top or bottom a drag resizes it rather than moving it.
+    static let gripWidth: CGFloat = 8
+
+    /// Never shorter than its content: the artwork, or the line (grown a little while sung) and the next one.
+    static func minHeight(_ e: EdgeLyricsSettings) -> CGFloat {
+        max(e.showArtwork ? 44 + 24 : 0, e.fontSize * (e.showNext ? 2.4 : 1.4) + 24)
+    }
+
     static func bannerSize(_ e: EdgeLyricsSettings, visible: CGRect) -> CGSize {
-        CGSize(width: max(1, min(e.width, visible.width - inset * 2)), height: max(1, min(e.height, visible.height - inset * 2)))
+        CGSize(width: max(1, min(e.width, visible.width - inset * 2)),
+               height: max(1, min(max(e.height, minHeight(e)), visible.height - inset * 2)))
     }
 
     /// The window while the banner shows: from the screen edge to the banner's inner side. Sliding happens inside it,
@@ -32,11 +42,56 @@ enum EdgeLayout {
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: size.height)
     }
 
-    /// The window while hidden: just the handle against the edge, level with the banner's middle.
-    static func handleFrame(_ e: EdgeLyricsSettings, visible: CGRect) -> CGRect {
+    /// The window while hidden: a strip against the edge around the handle, level with the banner's middle. Swipes
+    /// and clicks anywhere in it reveal the banner; only the handle in its middle is drawn. Everything in it is ours,
+    /// so it stays a narrow strip: an app's scroll bar under it can't be scrolled there.
+    static func zoneFrame(_ e: EdgeLyricsSettings, visible: CGRect) -> CGRect {
         let banner = windowFrame(e, visible: visible)
-        let x = e.edge == .right ? visible.maxX - handle.width : visible.minX
-        return CGRect(x: x, y: (banner.midY - handle.height / 2).rounded(), width: handle.width, height: handle.height)
+        let size = switch e.revealZone {
+        case .handle: handle
+        case .medium: CGSize(width: 64, height: max(160, banner.height + 48))
+        case .large: CGSize(width: 96, height: max(280, banner.height + 160))
+        }
+        let height = min(size.height, visible.height)
+        let x = e.edge == .right ? visible.maxX - size.width : visible.minX
+        let y = min(max(banner.midY - height / 2, visible.minY), visible.maxY - height)
+        return CGRect(x: x, y: y.rounded(), width: size.width, height: height)
+    }
+
+    /// The vertical position that puts a banner `height` tall at `minY`: the inverse of `windowFrame`.
+    static func position(minY: CGFloat, height: CGFloat, visible: CGRect, current: Double) -> Double {
+        let free = visible.height - inset * 2 - height
+        return free > 0 ? min(max((minY - visible.minY - inset) / free, 0), 1) : current
+    }
+
+    /// Which part of the banner (`banner`, in the same coordinates as `p`) a drag starting at `p` takes hold of.
+    static func grip(at p: CGPoint, banner: CGRect, edge: ScreenEdge) -> EdgeGrip {
+        EdgeGrip(side: edge == .right ? p.x < banner.minX + gripWidth : p.x > banner.maxX - gripWidth,
+                 top: p.y > banner.maxY - gripWidth, bottom: p.y < banner.minY + gripWidth)
+    }
+
+    /// The settings after dragging `grip` by `delta` (screen points, y up) from where `start` placed the banner.
+    /// The side away from the screen edge sets the width; the top or bottom sets the height, the opposite one
+    /// staying put; the body moves the banner along the edge.
+    static func dragged(_ start: EdgeLyricsSettings, grip: EdgeGrip, by delta: CGSize, visible: CGRect) -> EdgeLyricsSettings {
+        var e = start
+        let frame = windowFrame(start, visible: visible)
+        if grip.side {
+            let width = frame.width - inset + (start.edge == .right ? -delta.width : delta.width)
+            e.width = min(max(width, EdgeLyricsSettings.widthRange.lowerBound), EdgeLyricsSettings.widthRange.upperBound)
+        }
+        guard grip.top || grip.bottom || grip.isBody else { return e }
+        var minY = frame.minY + (grip.isBody ? delta.height : 0)
+        var height = frame.height
+        if grip.top || grip.bottom {
+            let range = EdgeLyricsSettings.heightRange
+            height = min(max(frame.height + (grip.top ? delta.height : -delta.height), max(range.lowerBound, minHeight(start))),
+                         range.upperBound, visible.height - inset * 2)
+            if grip.bottom { minY = frame.maxY - height }
+            e.height = height
+        }
+        e.verticalPosition = position(minY: minY, height: height, visible: visible, current: start.verticalPosition)
+        return e
     }
 
     /// How far the banner slides to leave the screen.
@@ -46,6 +101,14 @@ enum EdgeLayout {
     static func screen(for displayID: UInt32, in screens: [NSScreen] = NSScreen.screens) -> NSScreen? {
         screens.first { displayID != 0 && ScreenGeometry.id(of: $0) == displayID } ?? screens.first
     }
+}
+
+/// The edges of the banner a pointer drag holds: none of them means the body.
+struct EdgeGrip: Equatable {
+    var side = false
+    var top = false
+    var bottom = false
+    var isBody: Bool { !side && !top && !bottom }
 }
 
 // MARK: - Swipe
@@ -102,8 +165,11 @@ final class EdgeLyricsModel {
     var offset: CGFloat = 0
     var travel: CGFloat = 330
     var bannerSize = CGSize(width: 320, height: 120)
-    /// Hidden and settled: the window is only the handle, and the banner isn't rendered at all.
+    /// Hidden and settled: the window is only the reveal zone, and the banner isn't rendered at all.
     var collapsed = false
+    /// From the window's top to the banner's, and to the handle's: the window can be taller than the banner.
+    var bannerTop: CGFloat = 0
+    var handleTop: CGFloat = 0
 }
 
 struct EdgeLyricsView: View {
@@ -115,10 +181,11 @@ struct EdgeLyricsView: View {
     var body: some View {
         let e = store.settings.edgeLyrics
         let right = e.edge == .right
-        ZStack(alignment: right ? .trailing : .leading) {
+        ZStack(alignment: right ? .topTrailing : .topLeading) {
             if !model.collapsed {
                 banner(e)
                     .padding(right ? .trailing : .leading, EdgeLayout.inset)
+                    .padding(.top, model.bannerTop)
                     .offset(x: right ? model.offset : -model.offset)
             }
             // The handle shows as the banner leaves.
@@ -129,10 +196,11 @@ struct EdgeLyricsView: View {
                 .shadow(color: .black.opacity(0.25), radius: 2)
                 .padding(right ? .trailing : .leading, EdgeLayout.edgeDeadZone + 4)
                 .frame(height: EdgeLayout.handle.height)
+                .padding(.top, model.handleTop)
                 .opacity(model.collapsed ? 1 : Double(min(max(model.offset / max(model.travel, 1), 0), 1)))
                 .accessibilityLabel("Show Edge Lyrics")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: right ? .trailing : .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: right ? .topTrailing : .topLeading)
     }
 
     private func banner(_ e: EdgeLyricsSettings) -> some View {
@@ -226,10 +294,13 @@ private struct EdgeLyricLines: View {
 
 // MARK: - Window
 
-/// Hands two-finger scrolls and clicks to the controller before SwiftUI sees them.
+/// Hands two-finger scrolls, clicks and drags to the controller before SwiftUI sees them.
 final class EdgeHostingView: NSHostingView<EdgeLyricsView> {
     var onScroll: (NSEvent) -> Bool = { _ in false }
-    var onClick: () -> Bool = { false }
+    var onMouseDown: (NSEvent) -> Void = { _ in }
+    var onMouseDragged: () -> Void = {}
+    var onMouseUp: () -> Void = {}
+    var cursorRects: () -> [(CGRect, NSCursor)] = { [] }
     var contextMenu: () -> NSMenu? = { nil }
 
     required init(rootView: EdgeLyricsView) { super.init(rootView: rootView) }
@@ -249,8 +320,12 @@ final class EdgeHostingView: NSHostingView<EdgeLyricsView> {
     // A click on the handle works without activating Auralis or taking focus from the frontmost app.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
-        if !onClick() { super.mouseDown(with: event) }
+    override func mouseDown(with event: NSEvent) { onMouseDown(event) }
+    override func mouseDragged(with event: NSEvent) { onMouseDragged() }
+    override func mouseUp(with event: NSEvent) { onMouseUp() }
+
+    override func resetCursorRects() {
+        for (rect, cursor) in cursorRects() { addCursorRect(rect, cursor: cursor) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
@@ -270,6 +345,13 @@ final class EdgeLyricsController: NSObject {
     /// Per gesture: nil until the fingers have moved enough to tell; then whether it's a horizontal swipe (ours).
     private var horizontal: Bool?
     private var moved = CGSize.zero
+    /// The fingers' rightward travel so far this gesture, before it's known to be horizontal.
+    private var movedDX: CGFloat = 0
+    /// Swiping in from the reveal zone: until it settles the window covers both the zone and the banner, so the
+    /// fingers can start anywhere in the zone and the rest of the swipe still lands here.
+    private var revealing = false
+    /// A pointer drag on the banner: which part, where it started (screen points) and the settings it started from.
+    private var drag: (grip: EdgeGrip, from: CGPoint, start: EdgeLyricsSettings)?
     /// Hidden by auto-hide rather than the user, so it comes back by itself.
     private var autoHidden = false
     private var autoHideWork: DispatchWorkItem?
@@ -283,7 +365,10 @@ final class EdgeLyricsController: NSObject {
         host.sizingOptions = []
         panel.contentView = host
         host.onScroll = { [weak self] in self?.scroll($0) ?? false }
-        host.onClick = { [weak self] in self?.click() ?? false }
+        host.onMouseDown = { [weak self] in self?.mouseDown($0) }
+        host.onMouseDragged = { [weak self] in self?.mouseDragged() }
+        host.onMouseUp = { [weak self] in self?.drag = nil }
+        host.cursorRects = { [weak self] in self?.cursorRects() ?? [] }
         host.contextMenu = { [weak self] in self?.menu() }
         model.collapsed = store.settings.edgeLyrics.hidden
         model.offset = model.collapsed ? model.travel : 0
@@ -328,7 +413,13 @@ final class EdgeLyricsController: NSObject {
                 if isHidden { model.offset = travel }
                 model.travel = travel
             }
-            setFrame(model.collapsed ? EdgeLayout.handleFrame(e, visible: visible) : EdgeLayout.windowFrame(e, visible: visible))
+            let banner = EdgeLayout.windowFrame(e, visible: visible)
+            let zone = EdgeLayout.zoneFrame(e, visible: visible)
+            let frame = model.collapsed ? zone : revealing ? banner.union(zone) : banner
+            model.bannerTop = frame.maxY - banner.maxY
+            model.handleTop = min(max((frame.maxY - banner.midY - EdgeLayout.handle.height / 2).rounded(), 0),
+                                  frame.height - EdgeLayout.handle.height)
+            setFrame(frame)
         }
         applyVisibility()
     }
@@ -336,6 +427,7 @@ final class EdgeLyricsController: NSObject {
     private func setFrame(_ frame: CGRect) {
         guard panel.frame != frame else { return }
         panel.setFrame(frame, display: true)
+        panel.invalidateCursorRects(for: host)
     }
 
     private func applyVisibility() {
@@ -374,7 +466,9 @@ final class EdgeLyricsController: NSObject {
         let animation: Animation = reduce ? .easeOut(duration: 0.18)
             : .interpolatingSpring(mass: 1, stiffness: 230, damping: 27, initialVelocity: Double(initial))
         withAnimation(animation) { model.offset = target } completion: { [weak self] in
-            if hidden { self?.collapse() }
+            guard let self, self.swipe == nil else { return }
+            if hidden { self.collapse() }
+            if self.revealing { self.revealing = false; self.apply() }
         }
         if byUser {
             autoHidden = false
@@ -382,10 +476,44 @@ final class EdgeLyricsController: NSObject {
         }
     }
 
-    private func click() -> Bool {
-        guard model.collapsed || isHidden else { return false }
-        setHidden(false, velocity: 0, byUser: true)
-        return true
+    // MARK: Pointer
+
+    /// A click while hidden brings the banner back; on the shown banner, a drag resizes or moves it.
+    private func mouseDown(_ event: NSEvent) {
+        drag = nil
+        if model.collapsed || isHidden { return setHidden(false, velocity: 0, byUser: true) }
+        guard swipe == nil else { return }
+        let grip = EdgeLayout.grip(at: event.locationInWindow, banner: bannerRect, edge: settings.edge)
+        guard !grip.isBody || settings.dragToMove else { return }
+        drag = (grip, NSEvent.mouseLocation, settings)
+    }
+
+    private func mouseDragged() {
+        guard let drag, let screen = EdgeLayout.screen(for: drag.start.displayID) else { return }
+        let p = NSEvent.mouseLocation
+        let next = EdgeLayout.dragged(drag.start, grip: drag.grip, by: CGSize(width: p.x - drag.from.x, height: p.y - drag.from.y),
+                                      visible: screen.visibleFrame)
+        if next != settings { store.settings.edgeLyrics = next }
+    }
+
+    /// The banner in window coordinates (y up), wherever it sits in the window.
+    private var bannerRect: CGRect {
+        let size = model.bannerSize
+        let x = settings.edge == .right ? 0 : EdgeLayout.inset
+        return CGRect(x: x, y: panel.frame.height - model.bannerTop - size.height, width: size.width, height: size.height)
+    }
+
+    /// Resize cursors over the banner's inner side, top and bottom; an open hand over the rest when it can be moved.
+    private func cursorRects() -> [(CGRect, NSCursor)] {
+        guard !model.collapsed, !isHidden else { return [] }
+        let b = bannerRect, g = EdgeLayout.gripWidth
+        let side = settings.edge == .right ? CGRect(x: b.minX, y: b.minY, width: g, height: b.height)
+                                           : CGRect(x: b.maxX - g, y: b.minY, width: g, height: b.height)
+        var rects: [(CGRect, NSCursor)] = settings.dragToMove ? [(b, .openHand)] : []
+        rects += [(CGRect(x: b.minX, y: b.maxY - g, width: b.width, height: g), .resizeUpDown),
+                  (CGRect(x: b.minX, y: b.minY, width: b.width, height: g), .resizeUpDown),
+                  (side, .resizeLeftRight)]
+        return rects
     }
 
     // MARK: Two-finger swipe
@@ -393,19 +521,23 @@ final class EdgeLyricsController: NSObject {
     /// Trackpad scrolls over the banner or handle. A mostly horizontal one moves the banner with the fingers and, when
     /// they lift, springs it to whichever side it was headed. Vertical scrolls and mouse wheels pass through untouched.
     func scroll(_ event: NSEvent) -> Bool {
-        guard settings.gestures, event.hasPreciseScrollingDeltas else { return false }
+        guard settings.gestures, event.hasPreciseScrollingDeltas, drag == nil else { return false }
         // The momentum after lifting belongs to a swipe that has already settled.
         if !event.momentumPhase.isEmpty { return horizontal == true || swipe != nil }
         if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
             horizontal = nil
             moved = .zero
+            movedDX = 0
             swipe = nil
         }
         if horizontal == nil {
             moved.width += abs(event.scrollingDeltaX)
             moved.height += abs(event.scrollingDeltaY)
+            movedDX += EdgeSwipe.fingerDX(event)
             guard moved.width + moved.height >= 3 else { return false }
-            horizontal = moved.width > moved.height * 1.2
+            // While hidden, only a swipe in from the edge counts: one toward it has nothing to hide.
+            let inward = settings.edge == .right ? movedDX < 0 : movedDX > 0
+            horizontal = moved.width > moved.height * 1.2 && (inward || !isHidden)
             if horizontal == true { beginSwipe() }
         }
         guard horizontal == true, var swipe else { return false }
@@ -425,6 +557,7 @@ final class EdgeLyricsController: NSObject {
     }
 
     private func beginSwipe() {
+        if model.collapsed { revealing = true }
         expand()
         swipe = EdgeSwipe(edge: settings.edge, travel: model.travel, offset: model.offset)
     }

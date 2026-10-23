@@ -117,6 +117,8 @@ struct Shortcut: Codable, Equatable {
 }
 
 enum ScreenEdge: String, Codable, CaseIterable { case left, right }
+/// How much of the screen edge around the hidden banner takes a reveal swipe: just the handle, or a taller, wider strip.
+enum EdgeRevealZone: String, Codable, CaseIterable { case handle, medium, large }
 
 /// The Edge Lyrics banner: the current lyric line against the left or right edge of a screen, swiped away and back.
 struct EdgeLyricsSettings: Codable, Equatable {
@@ -137,6 +139,9 @@ struct EdgeLyricsSettings: Codable, Equatable {
     var showNext = true
     var alwaysOnTop = true
     var gestures = true
+    var revealZone = EdgeRevealZone.medium
+    /// Dragging the banner's body moves it up and down the edge (its sides and top and bottom always resize it).
+    var dragToMove = true
     /// Slide away once nothing has played for `autoHideDelay` seconds; back when timed lyrics play again.
     var autoHide = true
     var autoHideDelay = 20.0
