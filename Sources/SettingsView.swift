@@ -398,7 +398,10 @@ private struct GeneralPane: View {
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Toggle("Show menu bar icon", isOn: $store.settings.showMenuBarIcon)
                 if !store.settings.showMenuBarIcon {
-                    Note("To get back here, open Auralis again from Finder or Spotlight, or use the global shortcut.")
+                    // The global shortcut shows and hides widgets; it never opened Settings.
+                    Note(store.settings.menuPlayerEnabled || store.settings.menuControlsEnabled
+                         ? "To get back here, open Auralis again from Finder or Spotlight, or right-click its menu bar items."
+                         : "To get back here, open Auralis again from Finder or Spotlight.")
                 }
             }
             Section {
