@@ -332,9 +332,10 @@ private struct EdgeLyricLines: View {
                         .padding(.horizontal, -16)
                 }
             } else {
+                let design = Typography(settings, side: 0).design
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(session.current?.title ?? "Nothing Playing").font(.system(size: e.fontSize * 0.8, weight: .semibold)).lineLimit(1)
-                    Text(Self.status(session.lyrics.state)).font(.system(size: e.fontSize * 0.65)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(session.current?.title ?? "Nothing Playing").font(.system(size: e.fontSize * 0.8, weight: .semibold, design: design)).lineLimit(1)
+                    Text(Self.status(session.lyrics.state)).font(.system(size: e.fontSize * 0.65, design: design)).foregroundStyle(.secondary).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

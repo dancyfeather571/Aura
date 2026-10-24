@@ -242,4 +242,20 @@ final class FullscreenTests: XCTestCase {
         XCTAssertEqual(stack.frame.width, 400 + bleed * 2, accuracy: 1, "drawn wider than its slot by the bleed on each side")
         XCTAssertEqual(stack.content.inset, 16 + bleed, "so the text still wraps within the slot")
     }
+
+    // MARK: Chrome
+
+    /// Fullscreen times read beside large type instead of staying at the widgets' 10 points.
+    func testTimeLabelsScaleWithTheTitleWithinReadableBounds() {
+        XCTAssertEqual(ProgressBar.timeSize(title: 18), 11, "never below 11 fullscreen")
+        XCTAssertEqual(ProgressBar.timeSize(title: 34), 15)
+        XCTAssertEqual(ProgressBar.timeSize(title: 60), 16, "never shouting")
+        XCTAssertEqual(ProgressBar(snapshot: PlaybackSnapshot(provider: .demo, appName: "Demo", title: "A", artist: nil, album: nil,
+                                                              isPlaying: true, duration: 100, elapsed: 1), accent: .white).timeSize,
+                       10, "widgets keep their size")
+    }
+
+    func testChromeIsAwakeOutsideUnifiedPlayer() {
+        XCTAssertTrue(EnvironmentValues().fullscreenAwake, "a stage shown anywhere else keeps its controls")
+    }
 }

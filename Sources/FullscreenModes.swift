@@ -136,7 +136,7 @@ struct FullscreenLyrics: View {
 // MARK: - Controls
 
 /// A layout with the playback controls floating at the bottom, shown while the pointer moves and gone 3 s after it
-/// stops, so the screen is just the music otherwise.
+/// stops (with the exit button and the pointer, `fullscreenAwake`), so the screen is just the music otherwise.
 struct FullscreenStage<Content: View>: View {
     /// The height the controls take at the bottom: layouts keep their content above it, so nothing goes under them.
     static var controlsHeight: CGFloat { 172 }
@@ -144,42 +144,29 @@ struct FullscreenStage<Content: View>: View {
     let store: SettingsStore
     var preview = false
     @ViewBuilder let content: Content
-    @State private var awake = true
-    @State private var sleep: Task<Void, Never>?
+    @Environment(\.fullscreenAwake) private var awake
 
     var body: some View {
         let s = store.settings
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ZStack(alignment: .bottom) {
             content
             if awake || preview {
                 VStack(spacing: 10) {
-                    if let current = session.current { ProgressBar(snapshot: current, accent: s.miniAccentColor) }
+                    if let current = session.current { ProgressBar(snapshot: current, accent: s.miniAccentColor, timeSize: 12) }
                     TransportControls(session: session, size: 44, accent: s.miniAccentColor, spacing: 13, style: s.artworkControlStyle,
                                       plain: true, secondary: s.secondary(s.secondaryInMiniPlayer))
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 14)
                 .frame(width: 520)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(.ultraThinMaterial, in: shape)
+                .hairline(shape)
                 .padding(.bottom, 36)
                 .transition(.opacity)
             }
         }
-        .contentShape(Rectangle())
-        .onContinuousHover { phase in if case .active = phase { wake() } }
-        .onAppear { wake() }
-        .onDisappear { sleep?.cancel() }
         .animation(s.animation(0.3), value: awake)
-    }
-
-    private func wake() {
-        if !awake { awake = true }
-        sleep?.cancel()
-        guard !preview else { return }
-        sleep = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { awake = false }
-        }
     }
 }
 
@@ -244,6 +231,7 @@ struct ColorsFullscreen: View {
     let size: CGSize
     var preview = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let s = store.settings
@@ -267,7 +255,7 @@ struct ColorsFullscreen: View {
                         MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing",
                                     font: .system(size: titleSize, weight: .bold, design: type.design))
                         MarqueeText(current.map { $0.artist ?? $0.appName } ?? "Auralis", font: .system(size: titleSize * 0.65, design: type.design))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .foregroundStyle(.white.opacity(Ink.secondary(contrast)))
                     }
                     .frame(maxWidth: size.width * 0.3, alignment: .leading)
                 }
@@ -457,6 +445,7 @@ struct TypeFullscreen: View {
     let store: SettingsStore
     let size: CGSize
     var preview = false
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// The title's point size for a screen `size` big at the size setting.
     static func titleSize(_ u: UnifiedPlayerSettings, size: CGSize) -> CGFloat {
@@ -482,13 +471,13 @@ struct TypeFullscreen: View {
                     .minimumScaleFactor(0.5)
                 Text(current.map { $0.artist ?? $0.appName } ?? "Auralis")
                     .font(.system(size: base * 0.42, weight: .medium, design: type.design))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(Ink.secondary(contrast)))
                     .lineLimit(2)
                 if let album = current?.album {
                     Text(album.uppercased())
                         .font(.system(size: max(12, base * 0.2), weight: .semibold, design: type.design))
                         .tracking(base * 0.02)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(.white.opacity(Ink.tertiary(contrast)))
                         .lineLimit(1)
                 }
                 if u.typeShowLyrics {

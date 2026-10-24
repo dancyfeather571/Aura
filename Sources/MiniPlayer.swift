@@ -380,6 +380,11 @@ struct ProgressBar: View {
     let snapshot: PlaybackSnapshot
     let accent: Color
     var times = true
+    /// The elapsed and remaining times' size: 10 in widgets, larger fullscreen so they read beside large type.
+    var timeSize: CGFloat = 10
+
+    /// Time labels beside a title `title` points tall, within readable bounds.
+    static func timeSize(title: CGFloat) -> CGFloat { min(max((title * 0.45).rounded(), 11), 16) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: snapshot.isPlaying ? 1 : 3600)) { context in
@@ -396,7 +401,7 @@ struct ProgressBar: View {
                 .frame(height: 3)
                 if times, duration > 0 { Text("-" + Self.format(max(0, duration - position))) }
             }
-            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .font(.system(size: timeSize, weight: .medium).monospacedDigit())
             .foregroundStyle(.secondary)
         }
     }

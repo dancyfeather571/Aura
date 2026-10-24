@@ -57,7 +57,7 @@ enum Motion {
 
 /// Text opacity on dark surfaces (fullscreen, notch, over artwork), raised with Increase Contrast.
 enum Ink {
-    static func secondary(_ contrast: ColorSchemeContrast) -> Double { contrast == .increased ? 0.88 : 0.72 }
+    static func secondary(_ contrast: ColorSchemeContrast) -> Double { contrast == .increased ? 0.9 : 0.75 }
     static func tertiary(_ contrast: ColorSchemeContrast) -> Double { contrast == .increased ? 0.7 : 0.5 }
 }
 

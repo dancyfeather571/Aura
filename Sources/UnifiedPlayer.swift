@@ -55,6 +55,13 @@ struct UnifiedPlayerView: View {
     /// Settings' previews: no exit button, no video players, controls always shown.
     var preview = false
     let exit: () -> Void
+    /// The pointer moved in the last few seconds: the exit button and floating controls show, and the pointer with them.
+    @State private var awake = true
+    @State private var sleep: Task<Void, Never>?
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// How long a still pointer keeps the chrome up.
+    static let idle: Duration = .seconds(3)
 
     var body: some View {
         let s = store.settings
@@ -64,7 +71,7 @@ struct UnifiedPlayerView: View {
                 layout(mode, s, size: proxy.size)
                     .id(mode)
                     .transition(.opacity)
-                if !preview { exitButton }
+                if !preview && awake { exitButton.transition(.opacity) }
             }
             .background {
                 // Colors draws its own field.
@@ -72,9 +79,29 @@ struct UnifiedPlayerView: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .environment(\.fullscreenAwake, awake || preview)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in if case .active = phase { wake() } }
+        .onAppear { wake() }
+        .onDisappear { sleep?.cancel() }
         .marqueeScope(store, .lyrics)
-        .animation(s.animation(0.35), value: session.current?.artworkKey)
+        .animation(s.animation(Motion.standard), value: session.current?.artworkKey)
         .animation(s.animation(0.45), value: mode)
+        .animation(s.animation(0.3), value: awake)
+    }
+
+    /// Shows the chrome and starts the idle countdown again; once it runs out, the chrome fades and the pointer hides
+    /// until it next moves.
+    private func wake() {
+        if !awake { awake = true }
+        sleep?.cancel()
+        guard !preview else { return }
+        sleep = Task { @MainActor in
+            try? await Task.sleep(for: Self.idle)
+            guard !Task.isCancelled else { return }
+            awake = false
+            NSCursor.setHiddenUntilMouseMoves(true)
+        }
     }
 
     @ViewBuilder
@@ -87,14 +114,18 @@ struct UnifiedPlayerView: View {
         }
     }
 
+    /// A legible control on any background: a regular-material disc with an edge, at full strength while awake.
     private var exitButton: some View {
         Button(action: exit) {
             Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 13, weight: .semibold))
-                .frame(width: 32, height: 32)
-                .background(.ultraThinMaterial, in: Circle())
+                .foregroundStyle(.primary)
+                .frame(width: 34, height: 34)
+                .background(.regularMaterial, in: Circle())
+                .hairline(Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .opacity(0.7)
+        .opacity(contrast == .increased ? 1 : 0.9)
         .padding(20)
         .help("Exit Unified Player (Esc)")
         .accessibilityLabel("Exit Unified Player")
@@ -130,14 +161,16 @@ struct UnifiedPlayerView: View {
     private func player(_ s: Settings, _ m: UnifiedMetrics, stacked: Bool) -> some View {
         let current = session.current
         let titleSize = min(max(m.artwork * 0.075, 18), 34)
+        // Song details in the content typeface (Appearance › Font), like the lyrics beside them.
+        let design = Typography(s, side: 0).design
         let caption = VStack(alignment: stacked ? .leading : .center, spacing: 4) {
-            MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing", font: .system(size: titleSize, weight: .bold))
+            MarqueeText(current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing", font: .system(size: titleSize, weight: .bold, design: design))
             MarqueeText(current.map { [$0.artist, $0.album].compactMap { $0 }.joined(separator: " — ") } ?? "Auralis",
-                        font: .system(size: titleSize * 0.65, weight: .medium))
+                        font: .system(size: titleSize * 0.65, weight: .medium, design: design))
                 .foregroundStyle(.secondary)
         }
         let transport = VStack(spacing: 12) {
-            if let current { ProgressBar(snapshot: current, accent: s.miniAccentColor) }
+            if let current { ProgressBar(snapshot: current, accent: s.miniAccentColor, timeSize: ProgressBar.timeSize(title: titleSize)) }
             TransportControls(session: session, size: m.controls, accent: s.miniAccentColor, spacing: m.controls * 0.3,
                               style: s.artworkControlStyle, plain: true, secondary: s.secondary(s.secondaryInMiniPlayer),
                               maxWidth: stacked ? nil : max(m.artwork, 280))
@@ -235,6 +268,11 @@ private final class UnifiedWindow: NSWindow {
         }
     }
     override func cancelOperation(_ sender: Any?) { onEscape() }
+}
+
+extension EnvironmentValues {
+    /// Unified Player's chrome is showing (the pointer moved recently). Outside Unified Player, always.
+    @Entry var fullscreenAwake = true
 }
 
 extension Notification.Name {
