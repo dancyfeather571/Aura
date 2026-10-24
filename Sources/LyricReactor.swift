@@ -13,11 +13,23 @@ struct ReactiveLevels: Equatable {
     var vocal: Float = 0
 
     var settled: Bool { max(jitter, radiance, wave, impact, shimmer, vocal) < 0.002 }
+
+    /// Every effect scaled by `k`: a line's presence as it enters and leaves.
+    func scaled(_ k: Float) -> ReactiveLevels {
+        ReactiveLevels(jitter: jitter * k, radiance: radiance * k, wave: wave * k, impact: impact * k, shimmer: shimmer * k, vocal: vocal * k)
+    }
 }
 
 enum LyricReactor {
-    /// Dynamic's most combined motion (Jitter + Wave + Impact) before scaling them all down together.
-    static let motionBudget: Float = 1.2
+    /// How far a letter may move, in text sizes, from Jitter, Wave and Impact together: past it, Dynamic scales the
+    /// three down together, so a loud passage combines them instead of stacking each at full strength.
+    static let motionBudget: Float = 0.16
+    /// Each effect's reach at full strength, in text sizes (Impact's punch is a scale).
+    static let jitterReach: CGFloat = 0.075, waveReach: CGFloat = 0.17, impactLift: CGFloat = 0.05, impactPunch: CGFloat = 0.15
+
+    /// Dynamic's response to a drive `x` (feature × gain × intensity): follows it when quiet and saturates softly toward 1
+    /// instead of clipping, so at high intensity loud and very loud still look different (a clip pinned both at full).
+    static func knee(_ x: Float) -> Float { tanh(max(x, 0)) }
 
     static func smoothstep(_ a: Float, _ b: Float, _ x: Float) -> Float {
         let t = min(max((x - a) / (b - a), 0), 1)
@@ -60,19 +72,21 @@ enum LyricReactor {
             let radiance = gate * (0.15 + 0.85 * pow(f.level, 1.5))
             var wave = rhythm * smoothstep(0.3, 0.7, f.level) * (1 - 0.5 * jitter)
             let shimmer = gate * 0.6 * rhythm * (0.5 + 0.5 * f.high)
-            // Motion shares one budget so loud passages don't run everything at full strength at once.
-            let motion = jitter + wave + impact
-            if motion > Self.motionBudget {
-                let k = Self.motionBudget / motion
-                (jitter, wave, impact) = (jitter * k, wave * k, impact * k)
-            }
-            let k = Float(look.intensity) * 1.5
-            func on(_ effect: LyricEffect, _ value: Float) -> Float { effect.enabled ? Float(effect.amount) * min(1, value * k) : 0 }
+            // Intensity drives every effect through the knee: each step up does more, and the top keeps its dynamics.
+            let k = Float(look.intensity * 1.5)
+            func on(_ effect: LyricEffect, _ value: Float) -> Float { effect.enabled ? Float(effect.amount) * knee(k * value) : 0 }
             l.jitter = on(e.jitter, jitter)
             l.radiance = on(e.radiance, radiance)
             l.wave = on(e.wave, wave)
             l.impact = on(e.impact, impact)
             l.shimmer = on(e.shimmer, shimmer)
+            // Motion shares one budget, measured in how far letters actually move, after intensity: loud passages
+            // combine the effects instead of running each at full strength at once.
+            let reach = l.jitter * Float(jitterReach) + l.wave * Float(waveReach) + l.impact * Float(impactLift)
+            if reach > Self.motionBudget {
+                let scale = Self.motionBudget / reach
+                (l.jitter, l.wave, l.impact) = (l.jitter * scale, l.wave * scale, l.impact * scale)
+            }
         }
         return l
     }
@@ -170,19 +184,21 @@ enum LyricReactor {
             var angle: CGFloat = 0
             // Jitter: each letter its own smooth, deterministic path (no random flicker).
             if l.jitter > 0 {
-                let h = hash(i), a = CGFloat(l.jitter) * size * 0.09, t = song * jitterHz * 2 * .pi
+                let h = hash(i), a = CGFloat(l.jitter) * size * jitterReach, t = song * jitterHz * 2 * .pi
                 dx += a * CGFloat(0.6 * sin(t + h * 6.28) + 0.4 * sin(t * 1.73 + h * 17))
                 dy += a * CGFloat(0.6 * sin(t * 1.21 + h * 11) + 0.4 * sin(t * 2.07 + h * 3))
-                angle += CGFloat(l.jitter) * 0.1 * CGFloat(sin(t * 0.87 + h * 23))
+                angle += CGFloat(l.jitter) * 0.07 * CGFloat(sin(t * 0.87 + h * 23))
             }
             // Wave: a swell of height traveling along the line.
             if l.wave > 0 {
-                dy += CGFloat(l.wave) * size * 0.22 * CGFloat(sin(song * waveHz * 2 * .pi - Double(letter.center.x / (size * 2.2))))
+                dy += CGFloat(l.wave) * size * waveReach * CGFloat(sin(song * waveHz * 2 * .pi - Double(letter.center.x / (size * 2.2))))
             }
-            // Impact: a punch up and out on each strong transient, recovering at its own speed.
+            // Impact: a punch up and out on each strong transient, recovering at its own speed. On a word already
+            // swelling it punches less, so the two never multiply into a jump.
             if l.impact > 0 {
-                scale *= 1 + CGFloat(l.impact) * 0.22
-                dy += CGFloat(l.impact) * size * 0.06
+                let swollen = min(1, max(0, (scale - 1) / max(CGFloat(look.swell), 0.01)))
+                scale *= 1 + CGFloat(l.impact) * impactPunch * (1 - 0.6 * swollen)
+                dy += CGFloat(l.impact) * size * impactLift
             }
             var transform = CATransform3DMakeTranslation(dx, dy, 0)
             if angle != 0 { transform = CATransform3DRotate(transform, angle, 0, 0, 1) }
@@ -241,8 +257,8 @@ final class ReactiveMixer {
         levels.wave = follow(levels.wave, target.wave, rise: 0.4, fall: 0.6)
         levels.shimmer = follow(levels.shimmer, target.shimmer, rise: 0.4, fall: 0.6)
         levels.vocal = follow(levels.vocal, target.vocal, rise: 0.06, fall: 0.25)
-        // The transient envelope already has its own attack and recovery.
-        levels.impact = target.impact
+        // The transient envelope has its own recovery; a short attack keeps its punch without a one-frame jump.
+        levels.impact = target.impact > levels.impact ? follow(levels.impact, target.impact, rise: 0.035, fall: 0) : target.impact
         return levels
     }
 

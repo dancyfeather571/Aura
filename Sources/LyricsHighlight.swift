@@ -259,6 +259,16 @@ final class LyricLineLayerView: NSView {
     private var link: CADisplayLink?
     /// Holding live audio capture open (`LyricAudio.want`).
     private var listening = false
+    /// How present the reactive effects are, 0...1: they rise as the line starts and decay to rest after it ends
+    /// (enter, react, release), so a line never snaps into motion or stops dead.
+    private var presence: Float = 0
+    /// The line is being sung: presence heads to 1; otherwise to 0, and the line lets go once it's at rest.
+    private var present = false
+    /// The song clock to keep posing by while the line releases (it no longer gets playback updates).
+    private var releasing: PlaybackSnapshot?
+    private var lastStep: CFTimeInterval?
+    /// The line finished fading while its letters were still settling: give the bright layers back once they rest.
+    private var releasePending = false
 
     private var line = LyricLine(time: 0, text: "")
     private var next: TimeInterval?
@@ -302,11 +312,12 @@ final class LyricLineLayerView: NSView {
     func update(line: LyricLine, next: TimeInterval?, look: LyricLook, playback: PlaybackSnapshot?) {
         // Lines that aren't being sung are handed the same values on every playback update: nothing to do.
         guard line != self.line || next != self.next || look != self.look || playback != self.playback else { return }
+        let ended = playback == nil && line == self.line && look == self.look ? self.playback : nil
         self.line = line
         self.next = next
         self.look = look
         self.playback = playback
-        refresh()
+        refresh(ended: ended)
     }
 
     override func layout() {
@@ -353,7 +364,7 @@ final class LyricLineLayerView: NSView {
     /// Reactive effects: by letter, whatever the timing.
     private var reactive: Bool { look?.reactive != nil && !line.text.isEmpty }
 
-    private func refresh() {
+    private func refresh(ended: PlaybackSnapshot? = nil) {
         guard let look, bounds.width > 0 else { return }
         textLayout = LyricTextLayout.cached(Self.shown(line), look: look, width: bounds.width)
         CATransaction.begin()
@@ -365,7 +376,7 @@ final class LyricLineLayerView: NSView {
         stage.frame = lit.bounds
         draw(lit: playback != nil || drawn?.lit == true)
         CATransaction.commit()
-        if let playback { activate(playback) } else { deactivate() }
+        if let playback { activate(playback) } else { deactivate(from: ended) }
     }
 
     // MARK: Drawing
@@ -432,14 +443,26 @@ final class LyricLineLayerView: NSView {
 
     /// A Gaussian blur of `sigma` pixels, approximated by three box passes on the CPU, edges extended. Core Image did
     /// this on the GPU, but a round trip per word made lighting a line stall the main thread for tens of milliseconds.
+    /// A glow this soft loses nothing blurred at a lower resolution, so a wide one is shrunk first (a quarter of the
+    /// pixels per halving) and comes back at its own size: the layer showing it stretches it on the GPU.
     static func blur(_ image: CGImage, sigma: CGFloat) -> CGImage? {
         guard let format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
                                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)),
-              var a = try? vImage_Buffer(cgImage: image, format: format),
-              var b = try? vImage_Buffer(width: Int(a.width), height: Int(a.height), bitsPerPixel: 32) else { return nil }
+              var source = try? vImage_Buffer(cgImage: image, format: format) else { return nil }
+        defer { source.free() }
+        let shrink = sigma >= 24 ? 4 : sigma >= 10 ? 2 : 1
+        let width = max(1, Int(source.width) / shrink), height = max(1, Int(source.height) / shrink)
+        guard var a = try? vImage_Buffer(width: width, height: height, bitsPerPixel: 32),
+              var b = try? vImage_Buffer(width: width, height: height, bitsPerPixel: 32) else { return nil }
         defer { a.free(); b.free() }
+        if shrink > 1 {
+            vImageScale_ARGB8888(&source, &a, nil, vImage_Flags(kvImageNoFlags))
+        } else {
+            vImageCopyBuffer(&source, &a, 4, vImage_Flags(kvImageNoFlags))
+        }
         // The box width whose three passes match the Gaussian's spread; odd, so it stays centered.
-        let box = UInt32(max(1, Int((sqrt(4 * sigma * sigma + 1)).rounded())) | 1)
+        let s = sigma / CGFloat(shrink)
+        let box = UInt32(max(1, Int((sqrt(4 * s * s + 1)).rounded())) | 1)
         let flags = vImage_Flags(kvImageEdgeExtend)
         vImageBoxConvolve_ARGB8888(&a, &b, nil, 0, 0, box, box, nil, flags)
         vImageBoxConvolve_ARGB8888(&b, &a, nil, 0, 0, box, box, nil, flags)
@@ -773,6 +796,9 @@ final class LyricLineLayerView: NSView {
 
     private func startReacting(_ playback: PlaybackSnapshot) {
         guard let reactive = look?.reactive, window != nil, !letters.isEmpty else { return }
+        present = true
+        releasing = nil
+        releasePending = false
         // Live audio only for real playback that's playing; the preview's audio is simulated.
         let bundle = reactive.simulated || !playback.isPlaying ? nil : playback.appBundleID
         if let bundle {
@@ -791,9 +817,22 @@ final class LyricLineLayerView: NSView {
         }
     }
 
+    /// The line has ended: its effects ease to rest at the song's pace (the link keeps posing them, scaled down by
+    /// presence) while the next line starts on its own timing. Without motion to settle, it stops at once.
+    private func leave(_ playback: PlaybackSnapshot?, animated: Bool) {
+        present = false
+        guard animated, link != nil, presence > 0.01, let playback, !letters.isEmpty else { return stopReacting(animated: animated) }
+        releasing = playback
+        link?.isPaused = false
+    }
+
     private func stopReacting(animated: Bool) {
         link?.invalidate()
         link = nil
+        present = false
+        presence = 0
+        releasing = nil
+        lastStep = nil
         if listening {
             LyricAudio.shared.release(self)
             listening = false
@@ -818,24 +857,44 @@ final class LyricLineLayerView: NSView {
     /// One frame: the audio heard now (live or simulated), smoothed into effect levels, posed onto every letter.
     /// Lyric timing never comes from audio: the song position places the swell, the waves and the sweep.
     @objc private func step(_ link: CADisplayLink) {
-        guard look?.reactive != nil, let playback else { return stopReacting(animated: false) }
+        guard look?.reactive != nil, let playback = playback ?? releasing else { return stopReacting(animated: false) }
         let started = CACurrentMediaTime()
-        let levels = react(song: (playback.position() ?? 0) + LyricLine.lead, host: link.targetTimestamp)
+        // Presence follows the line: a quick rise as it starts, a longer release after it ends.
+        let host = link.targetTimestamp, dt = min(max(host - (lastStep ?? host), 0), 0.1)
+        lastStep = host
+        let target: Float = present ? 1 : 0
+        presence += (target - presence) * Float(1 - exp(-dt / (present ? ease(0.18) : ease(0.22))))
+        let levels = react(song: (playback.position() ?? 0) + LyricLine.lead, host: host, presence: presence)
         LyricAudio.shared.posed(in: CACurrentMediaTime() - started)
+        if !present && presence < 0.04 {
+            // All but at rest (a fraction of a point): eased the rest of the way, and the bright layers go if the
+            // line has already faded out.
+            stopReacting(animated: true)
+            if releasePending, self.playback == nil, let drawn {
+                releasePending = false
+                release()
+                self.drawn = (drawn.key, false)
+            }
+            return
+        }
         // Paused and at rest: nothing moves until playback resumes (activate unpauses).
-        if !playback.isPlaying && levels.settled { link.isPaused = true }
+        if present && !playback.isPlaying && levels.settled { link.isPaused = true }
     }
 
     /// Poses every letter for song time `song`, with the audio heard at host time `host`.
+    /// `presence` scales the effects (not the timing): 1 while sung, rising as the line enters and decaying as it leaves.
+    /// The levels come from one mixer per audio feed, shared by every line and display, so an entering and a leaving
+    /// line react to the same moment of the music.
     @discardableResult
-    func react(song: TimeInterval, host: CFTimeInterval, mixer: ReactiveMixer? = nil) -> ReactiveLevels {
+    func react(song: TimeInterval, host: CFTimeInterval, mixer: ReactiveMixer? = nil, presence: Float = 1) -> ReactiveLevels {
         guard let look, let reactive = look.reactive else { return ReactiveLevels() }
         let features = reactive.simulated ? SimulatedAudio.features(song: song, host: host) : LyricAudio.shared.features(at: host)
         let mixer = mixer ?? (reactive.simulated ? ReactiveMixer.simulated : ReactiveMixer.live)
         let levels = mixer.update(LyricReactor.target(features, reactive, at: host), at: host)
-        let vocal = features == nil ? nil : levels.vocal
-        apply(LyricReactor.poses(geometry.letters, words: geometry.words, look: look, levels: levels, song: song, vocal: vocal),
-              LyricReactor.halos(geometry.halos, words: geometry.words, look: look, levels: levels, song: song, vocal: vocal, lineWidth: bounds.width))
+        let shown = levels.scaled(presence)
+        let vocal = features == nil ? nil : shown.vocal
+        apply(LyricReactor.poses(geometry.letters, words: geometry.words, look: look, levels: shown, song: song, vocal: vocal),
+              LyricReactor.halos(geometry.halos, words: geometry.words, look: look, levels: shown, song: song, vocal: vocal, lineWidth: bounds.width))
         return levels
     }
 
@@ -868,11 +927,12 @@ final class LyricLineLayerView: NSView {
         if reactive { startReacting(playback) }
     }
 
-    private func deactivate() {
+    private func deactivate(from playback: PlaybackSnapshot? = nil) {
         guard let look else { return }
-        // The highlight fades back into the dimmed line, and the line settles to its normal size.
+        // The highlight fades back into the dimmed line, the line settles to its normal size, and its reactive
+        // motion decays to rest meanwhile (release) instead of stopping dead.
         setLit(0, base: Self.dimmed, scale: 1, animated: look.animation != .still)
-        stopReacting(animated: look.animation != .still)
+        leave(playback, animated: look.animation != .still)
         synced = nil
     }
 
@@ -887,6 +947,7 @@ final class LyricLineLayerView: NSView {
             // Once faded out, a line no longer sung gives back its bright layers; they're rebuilt if it returns.
             CATransaction.setCompletionBlock { [weak self] in
                 guard let self, self.playback == nil, let drawn = self.drawn else { return }
+                guard self.link == nil else { self.releasePending = true; return } // Still settling: once at rest.
                 self.release()
                 self.drawn = (drawn.key, false)
             }
@@ -1097,7 +1158,7 @@ final class LyricStackView: NSView {
     /// arriving mid-glide carries on from where the stack is, at the speed it's moving, instead of restarting.
     private func glide(from distance: CGFloat) {
         let look = content.look
-        let spring = CASpringAnimation(perceptualDuration: 0.35 + 0.35 * look.smoothness, bounce: 0.08)
+        let spring = CASpringAnimation(perceptualDuration: 0.35 + 0.35 * look.smoothness, bounce: 0)
         spring.keyPath = "sublayerTransform.translation.y"
         spring.isAdditive = true
         spring.fromValue = distance

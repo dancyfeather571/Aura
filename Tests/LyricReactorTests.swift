@@ -30,8 +30,41 @@ final class LyricReactorTests: XCTestCase {
         XCTAssertGreaterThan(loud.jitter, 0.1)
         XCTAssertGreaterThan(loud.impact, 0.2)
         XCTAssertGreaterThan(loud.radiance, quiet.radiance * 3)
-        XCTAssertLessThanOrEqual((loud.jitter + loud.wave + loud.impact) / Float(reactive.intensity * 1.5 * 0.5), LyricReactor.motionBudget + 0.001,
-                                 "motion shares one budget (before intensity and the 50% maximums)")
+        let reach = loud.jitter * Float(LyricReactor.jitterReach) + loud.wave * Float(LyricReactor.waveReach) + loud.impact * Float(LyricReactor.impactLift)
+        XCTAssertLessThanOrEqual(reach, LyricReactor.motionBudget + 0.001, "the effects share one displacement budget")
+    }
+
+    func testIntensityMeansSomethingAcrossTheWholeRange() throws {
+        let loud = features(level: 0.95, low: 0.95, flux: 0.8, high: 0.6, rate: 4, onset: 10, strength: 1)
+        let groove = features(level: 0.7, low: 0.4, high: 0.5, rate: 3.5)
+        func at(_ i: Double, _ f: AudioFeatures) throws -> ReactiveLevels {
+            LyricReactor.target(f, try XCTUnwrap(look(.dynamic) { $0.lyricsDynamicIntensity = i }.reactive), at: 10)
+        }
+        var previous = try at(0, loud)
+        XCTAssertTrue(previous.settled, "0% is still")
+        for i in [0.3, 0.6, 0.8, 1.0] {
+            let l = try at(i, loud), g = try at(i, groove)
+            XCTAssertGreaterThan(l.radiance, previous.radiance, "\(i): every step does more, nothing pinned at its maximum early")
+            XCTAssertGreaterThan(l.impact, previous.impact)
+            XCTAssertGreaterThan(g.wave, 0)
+            previous = l
+        }
+        // A louder moment still reads louder at full intensity: levels aren't clipped flat.
+        let full = try at(1, loud), half = try at(1, features(level: 0.6, low: 0.6, flux: 0.4, high: 0.3, rate: 4, onset: 10, strength: 0.5))
+        XCTAssertGreaterThan(full.radiance, half.radiance)
+    }
+
+    func testImpactRisesOverAFewFramesInsteadOfJumping() {
+        let mixer = ReactiveMixer()
+        var hit = ReactiveLevels()
+        hit.impact = 1
+        _ = mixer.update(ReactiveLevels(), at: 0)
+        let first = mixer.update(hit, at: 1 / 60.0)
+        XCTAssertGreaterThan(first.impact, 0.2, "the hit still lands at once")
+        XCTAssertLessThan(first.impact, 0.6, "but not in a single frame")
+        var t = 1 / 60.0
+        for _ in 0..<6 { t += 1 / 60.0; _ = mixer.update(hit, at: t) }
+        XCTAssertGreaterThan(mixer.levels.impact, 0.95)
     }
 
     func testDynamicRhythmicPassageWaves() throws {
@@ -153,7 +186,7 @@ final class LyricReactorTests: XCTestCase {
         XCTAssertEqual(a.map(\.transform.m41), b.map(\.transform.m41), "same moment, same pose: no random flicker")
         XCTAssertGreaterThan(Set(a.map { ($0.transform.m41 * 100).rounded() }).count, 5, "each letter moves its own way")
         let later = LyricReactor.poses(letters(), words: [], look: l, levels: levels, song: 20.01, vocal: nil)
-        for (p, q) in zip(a, later) { XCTAssertEqual(p.transform.m41, q.transform.m41, accuracy: l.size * 0.09 * 0.6, "smooth from frame to frame") }
+        for (p, q) in zip(a, later) { XCTAssertEqual(p.transform.m41, q.transform.m41, accuracy: l.size * LyricReactor.jitterReach * 0.6, "smooth from frame to frame") }
     }
 
     func testSwellingWordPushesItsRowAside() {
@@ -338,7 +371,7 @@ final class ReactiveLineViewTests: XCTestCase {
         }
         let quiet = motion(at: 2), loud = motion(at: 13)
         XCTAssertLessThan(quiet, 0.5, "quiet verse: letters stay put")
-        XCTAssertGreaterThan(loud, 5, "loud chorus: letters move")
+        XCTAssertGreaterThan(loud, 3, "loud chorus: letters move (within the shared motion budget)")
     }
 
     func testSettlesBackWhenTheLineEnds() throws {
@@ -349,6 +382,24 @@ final class ReactiveLineViewTests: XCTestCase {
         for _ in 0..<60 { t += 1 / 60.0; view.react(song: 13, host: t, mixer: mixer) }
         view.update(line: line, next: 20, look: look(), playback: nil)
         XCTAssertTrue(try XCTUnwrap(stage.sublayers).allSatisfy { CATransform3DIsIdentity($0.sublayers!.last!.transform) && CATransform3DIsIdentity($0.transform) })
+    }
+
+    func testPresenceScalesTheEffectsNotTheTiming() throws {
+        let line = LyricLine(time: 0, text: "Feel it")
+        let (view, _, stage, _) = lineView(line, look: look(), at: 1)
+        let mixer = ReactiveMixer()
+        var t = 50.0
+        func motion() throws -> CGFloat {
+            try XCTUnwrap(stage.sublayers).map { abs($0.sublayers!.last!.transform.m42) + abs($0.sublayers!.last!.transform.m41) }.reduce(0, +)
+        }
+        for _ in 0..<60 { t += 1 / 60.0; view.react(song: 13, host: t, mixer: mixer) }
+        let full = try motion()
+        view.react(song: 13, host: t, mixer: mixer, presence: 0.5)
+        let half = try motion()
+        view.react(song: 13, host: t, mixer: mixer, presence: 0)
+        XCTAssertGreaterThan(full, 1)
+        XCTAssertEqual(half, full / 2, accuracy: full * 0.2, "a line easing in or out moves part of the way")
+        XCTAssertEqual(try motion(), 0, accuracy: 0.001, "entering from (and releasing to) exactly at rest")
     }
 
     func testReactiveLooksSpaceLinesForMotion() {
