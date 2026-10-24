@@ -172,6 +172,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         unified?.open(on: EdgeLayout.screen(for: settings.settings.edgeLyrics.displayID))
     }
 
+    /// ⌃⌘F: opens Unified Player, or leaves it when it's showing.
+    func toggleUnifiedPlayer() {
+        if unified?.isOpen == true { unified?.close() } else { openUnifiedPlayer() }
+    }
+
     func openSettings() {
         if settingsWindow == nil {
             let controller = NSHostingController(rootView: SettingsView(store: settings, session: session, shortcuts: shortcuts))
@@ -202,9 +207,11 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
         app.addItem(withTitle: "Quit Auralis", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        // ⌃⌘F, the system's fullscreen shortcut: Unified Player in and out.
-        window.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
-            .keyEquivalentModifierMask = [.control, .command]
+        // ⌃⌘F, the system's fullscreen shortcut, means Unified Player in and out. Sent to the key window it would make
+        // Settings (or the Wallposter editor) fullscreen instead.
+        let unifiedItem = ClosureMenuItem("Unified Player", key: "f") { [weak self] in self?.toggleUnifiedPlayer() }
+        unifiedItem.keyEquivalentModifierMask = [.control, .command]
+        window.addItem(unifiedItem)
         let main = NSMenu()
         for submenu in [app, window] {
             let item = NSMenuItem()

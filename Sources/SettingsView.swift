@@ -1579,7 +1579,7 @@ private struct EdgeLyricsPane: View {
                 } header: {
                     Text("Unified Player")
                 } footer: {
-                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Its layout and look are in Fullscreen.")
+                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. ⌃⌘F also opens it while Auralis is the active app, with Settings open for example. Its layout and look are in Fullscreen.")
                 }
                 LyricAnimationSection(store: store, session: session)
             }
@@ -1598,7 +1598,7 @@ private struct FullscreenPane: View {
     var body: some View {
         let u = store.settings.unified
         PaneForm {
-            PaneHeader(pane: .fullscreen, summary: "Unified Player: the song playing, fullscreen, in the layout you choose. Open it from the Auralis menu, the corner button on Edge Lyrics, or ⌃⌘F.")
+            PaneHeader(pane: .fullscreen, summary: "Unified Player: the song playing, fullscreen, in the layout you choose. Open it from the Auralis menu, the corner button on Edge Lyrics, or ⌃⌘F while Auralis is active; Escape or ⌃⌘F leaves it.")
             Section {
                 ScaledPreview(size: Self.screen, fit: CGSize(width: 560, height: 350)) {
                     UnifiedPlayerView(session: session, store: store, mode: u.mode, preview: true, exit: {})
