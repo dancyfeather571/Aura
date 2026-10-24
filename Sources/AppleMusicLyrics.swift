@@ -9,6 +9,8 @@ import SQLite3
 /// to its other sources and says so.
 actor AppleMusicLyricsCache {
     static let shared = AppleMusicLyricsCache()
+    /// The source name lyrics from Music's cache carry.
+    static let source = "Apple Music"
 
     enum Result: Equatable {
         case found(LyricsState)
@@ -72,8 +74,10 @@ actor AppleMusicLyricsCache {
                 """, skip: [])?.first?.1,
               let song = Self.songs(in: data).first(where: { $0.name == match.name && $0.album == match.album }) else { return .notCached }
         let lines = AppleTTML.parse(song.ttml)
-        guard lines.count >= 2 else { return .notCached }
-        return .found(.synced(lines, source: "Apple Music"))
+        if lines.count >= 2 { return .found(.synced(lines, source: Self.source)) }
+        // Lyrics Apple has without timing: still Apple's own, ahead of anything else for this song.
+        if let text = AppleTTML.plainText(song.ttml) { return .found(.plain(text, source: Self.source)) }
+        return .unavailable("Music's cached lyrics for this song couldn't be read.")
     }
 
     /// The exact recording: same title, artist and album (ignoring case, accents and punctuation) and within 2 s.
@@ -137,12 +141,21 @@ actor AppleMusicLyricsCache {
 /// Background vocals (`ttm:role="x-bg"`) are left out, so the line reads as the lead vocal sings it.
 enum AppleTTML {
     static func parse(_ ttml: String) -> [LyricLine] {
+        delegate(ttml)?.lines.sorted { $0.time < $1.time } ?? []
+    }
+
+    /// Every line's text, timed or not, one per line: for lyrics Apple has without timing (`itunes:timing="None"`).
+    static func plainText(_ ttml: String) -> String? {
+        let text = delegate(ttml)?.texts.joined(separator: "\n") ?? ""
+        return text.isEmpty ? nil : text
+    }
+
+    private static func delegate(_ ttml: String) -> Delegate? {
         let parser = XMLParser(data: Data(ttml.utf8))
         let delegate = Delegate()
         parser.delegate = delegate
         parser.shouldResolveExternalEntities = false
-        guard parser.parse() else { return [] }
-        return delegate.lines.sorted { $0.time < $1.time }
+        return parser.parse() ? delegate : nil
     }
 
     static func seconds(_ raw: String?) -> TimeInterval? {
@@ -159,6 +172,8 @@ enum AppleTTML {
 
     private final class Delegate: NSObject, XMLParserDelegate {
         var lines: [LyricLine] = []
+        /// Every line's text, including lines without a time.
+        var texts: [String] = []
         private var lineBegin: TimeInterval?
         private var inLine = false
         private var text = ""
@@ -227,6 +242,7 @@ enum AppleTTML {
             let timed = words.sorted { $0.time < $1.time }.map { w in
                 LyricWord(time: w.time, range: min(w.range.lowerBound, length)..<min(w.range.upperBound, length), end: w.end)
             }.filter { !$0.range.isEmpty }
+            if !text.isEmpty { texts.append(text) }
             guard let time = lineBegin ?? timed.first?.time, !text.isEmpty else { return }
             lines.append(LyricLine(time: time, text: text, words: timed))
         }

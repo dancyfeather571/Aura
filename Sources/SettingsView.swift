@@ -1615,7 +1615,7 @@ private struct FullscreenPane: View {
             } header: {
                 Text("Layout")
             } footer: {
-                Note(u.mode.summary)
+                Note(u.mode.summary + " Lyrics in every layout follow the Lyrics settings: animation, word highlighting, Swell, glow, color, reactive effects, timing offset and Reduce Motion.")
             }
             options(u.mode)
             Section {
@@ -1648,6 +1648,7 @@ private struct FullscreenPane: View {
         switch mode {
         case .classic:
             Section {
+                Toggle("Lyrics", isOn: $store.settings.unified.classicShowLyrics)
                 Picker("Arrangement", selection: $store.settings.unified.layout) {
                     Text("Automatic").tag(UnifiedLayout.automatic)
                     Text("Side by side").tag(UnifiedLayout.sideBySide)
@@ -1672,10 +1673,11 @@ private struct FullscreenPane: View {
                 SliderRow(title: "Size", value: $store.settings.unified.coverSize, range: UnifiedPlayerSettings.coverSizeRange,
                           step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
                 Toggle("Title and artist", isOn: $store.settings.unified.coverCaption)
+                Toggle("Lyrics", isOn: $store.settings.unified.coverShowLyrics)
             }
         case .colors:
             Section {
-                Toggle("Current lyric line", isOn: $store.settings.unified.colorsShowLyrics)
+                Toggle("Lyrics", isOn: $store.settings.unified.colorsShowLyrics)
             } header: {
                 Text("Colors")
             } footer: {
@@ -1693,7 +1695,7 @@ private struct FullscreenPane: View {
                 .pickerStyle(.segmented)
                 SliderRow(title: "Spacing", value: $store.settings.unified.typeSpacing, range: UnifiedPlayerSettings.typeSpacingRange,
                           step: 0.05, format: { "\(Int(($0 * 100).rounded()))%" })
-                Toggle("Current lyric line", isOn: $store.settings.unified.typeShowLyrics)
+                Toggle("Lyrics", isOn: $store.settings.unified.typeShowLyrics)
             } header: {
                 Text("Type")
             } footer: {
@@ -1963,6 +1965,24 @@ private struct SecondaryButtonsSection: View {
 // MARK: - Diagnostics
 
 private struct DiagnosticsPane: View {
+    static func source(_ state: LyricsState) -> String {
+        switch state {
+        case .off: return "Off"
+        case .loading: return "Looking…"
+        case .unavailable, .failed: return "None found"
+        default: return state.source ?? "Unknown"
+        }
+    }
+
+    static func timing(_ state: LyricsState) -> String {
+        switch state {
+        case .synced: return state.hasWordTiming ? "Word-timed" : "Line-timed"
+        case .plain: return "Static (not timed)"
+        case .instrumental: return "Instrumental"
+        default: return "—"
+        }
+    }
+
     let session: MusicSessionManager
     @Bindable var store: SettingsStore
     @State private var automation: [ProviderKind: String] = [:]
@@ -1997,12 +2017,17 @@ private struct DiagnosticsPane: View {
                 Note("Chrome, Safari and other apps publish Media Session metadata (YouTube, YouTube Music, …) to macOS Now Playing. Auralis reads it through a helper hosted by /usr/bin/perl because macOS restricts the private MediaRemote framework. This is unsupported by Apple and may stop working after a macOS update; Spotify and Music keep working through AppleScript.")
             }
             Section {
+                let lyrics = session.lyrics
+                LabeledContent("Lyrics source", value: Self.source(lyrics.state))
+                LabeledContent("Lyrics timing", value: Self.timing(lyrics.state))
+                LabeledContent("Music's lyrics cache", value: lyrics.check ?? lyrics.appleMusic.map { $0 == "Used" ? "Found" : $0 } ?? "Not looked in")
+                Button("Retry Lyrics") { NotificationCenter.default.post(name: .retryLyrics, object: nil) }
                 LabeledContent("Lyric timing", value: LyricTimingDiagnostics.shared.summary)
                 LabeledContent("Reactive lyrics", value: LyricAudio.shared.summary)
             } header: {
                 Text("Lyrics")
             } footer: {
-                Note("Numbers only, since Auralis started: how far each playback update moved the position, and how late lyric lines lit. No song titles, lyrics or audio are recorded.")
+                Note("For Apple Music, lyrics come from Music's own cache first, then from this Mac, then LRCLIB. If Music saves a song's lyrics after it starts, Auralis looks again a few times and switches to them. Retry Lyrics looks again from scratch. Timing numbers are since Auralis started; no song titles, lyrics or audio are recorded.")
             }
             Section("Testing") {
                 Toggle("Demo mode (generated track, for testing the UI)", isOn: $store.settings.demoMode)

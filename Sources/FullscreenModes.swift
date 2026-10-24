@@ -19,9 +19,9 @@ extension FullscreenMode {
     var summary: String {
         switch self {
         case .classic: return "Artwork, controls and synced lyrics side by side."
-        case .artwork: return "The album cover alone, centered."
-        case .colors: return "Slowly drifting colors from the artwork, with the line being sung."
-        case .type: return "The song in large type."
+        case .artwork: return "The album cover, centered, with the lyrics beneath it if you like."
+        case .colors: return "Slowly drifting colors from the artwork, with the lyrics across the middle."
+        case .type: return "The song in large type, with the lyrics beneath it."
         }
     }
 }
@@ -105,6 +105,34 @@ struct FullscreenCover: View {
     }
 }
 
+// MARK: - Lyrics
+
+/// The lyrics in the Artwork, Colors and Type layouts: the same engine as Classic, the Lyrics Window and Edge Lyrics
+/// (`LyricsBody`): every animation, glow, Swell and reactive effect, the timing offset and Reduce Motion, set from the
+/// Lyrics settings, at this layout's text size and alignment. Shown as a band where the line being sung sits in the
+/// middle and its neighbours fade out above and below. Only timed lyrics: untimed text and messages would crowd a
+/// layout built around the cover or the type (Classic shows those).
+struct FullscreenLyrics: View {
+    let session: MusicSessionManager
+    let store: SettingsStore
+    let size: CGFloat
+    let alignment: LyricAlignment
+
+    /// Room for the sung line (two rows if it wraps) and part of each neighbour, which the stack fades out.
+    static func height(_ size: CGFloat) -> CGFloat { (size * 4.4).rounded() }
+
+    var body: some View {
+        var settings = store.settings
+        settings.lyricsFontSize = size
+        settings.lyricsAlignment = alignment
+        return Group {
+            if case .synced = session.lyrics.state { LyricsBody(session: session, settings: settings) }
+        }
+        .frame(height: Self.height(size))
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Controls
 
 /// A layout with the playback controls floating at the bottom, shown while the pointer moves and gone 3 s after it
@@ -164,9 +192,11 @@ struct ArtworkFullscreen: View {
     let size: CGSize
     var preview = false
 
+    static func lyricsSize(_ size: CGSize) -> CGFloat { min(max(size.height * 0.03, 18), 40).rounded() }
+
     static func coverSide(_ u: UnifiedPlayerSettings, size: CGSize, titleSize: CGFloat) -> CGFloat {
         let pad = (min(size.width, size.height) * 0.06).rounded()
-        let caption = u.coverCaption ? titleSize * 3.1 : 0
+        let caption = (u.coverCaption ? titleSize * 3.1 : 0) + (u.coverShowLyrics ? FullscreenLyrics.height(lyricsSize(size)) : 0)
         let share = min(max(u.coverSize, UnifiedPlayerSettings.coverSizeRange.lowerBound), UnifiedPlayerSettings.coverSizeRange.upperBound)
         let room = size.height - FullscreenStage<EmptyView>.controlsHeight - pad
         return max(60, min(size.height * share, room - caption, size.width - pad * 2)).rounded()
@@ -190,6 +220,10 @@ struct ArtworkFullscreen: View {
                     }
                     .frame(width: max(side, 320))
                     .allowsHitTesting(false)
+                }
+                if s.unified.coverShowLyrics {
+                    FullscreenLyrics(session: session, store: store, size: Self.lyricsSize(size), alignment: .center)
+                        .frame(width: min(size.width * 0.8, max(side * 1.6, 520)))
                 }
             }
             // Centered in the room above the controls.
@@ -223,10 +257,7 @@ struct ColorsFullscreen: View {
                 ColorField(colors: palette.isEmpty ? ArtworkPalette.fallback : palette, moving: !reduceMotion)
                 LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .center, endPoint: .bottom)
                 if s.unified.colorsShowLyrics {
-                    CurrentLyricLine(session: session, font: .system(size: min(size.height / 9, 96), weight: .bold, design: type.design))
-                        .minimumScaleFactor(0.4)
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.25), radius: 12)
+                    FullscreenLyrics(session: session, store: store, size: min(size.height / 13, 72).rounded(), alignment: .center)
                         .padding(.horizontal, pad * 1.5)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -461,10 +492,11 @@ struct TypeFullscreen: View {
                         .lineLimit(1)
                 }
                 if u.typeShowLyrics {
-                    CurrentLyricLine(session: session, font: .system(size: base * 0.36, weight: .semibold, design: type.design))
-                        .minimumScaleFactor(0.5)
-                        .foregroundStyle(s.miniAccentColor)
-                        .padding(.top, base * 0.2 * spacing)
+                    // Lyrics align left or centered; right-aligned type keeps them centered beneath it.
+                    FullscreenLyrics(session: session, store: store, size: (base * 0.38).rounded(),
+                                     alignment: u.typeAlignment == .leading ? .leading : .center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, base * 0.1 * spacing)
                 }
             }
             .multilineTextAlignment(u.typeAlignment.text)

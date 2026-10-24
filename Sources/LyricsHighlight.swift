@@ -934,18 +934,34 @@ struct LyricStack: View {
     var alone = false
     var fit = false
 
+    /// How far past the stack's frame the glow, a growing line and a swelling word may reach before they've faded out.
+    /// The text still wraps inside the frame; only the light and growth around it spill over, then fade to nothing,
+    /// instead of stopping at the frame's edge. Lines can't be clicked, so the spill never gets in a control's way.
+    static func bleed(_ look: LyricLook) -> CGFloat {
+        // The glow's blur is about a third of the text size and fades out over twice that; a held note swells by up
+        // to `swell`; Jitter, Wave and Impact move letters by about a quarter of the size.
+        (look.size * (0.7 + (look.sustain ? CGFloat(look.swell) : 0) + (look.reactive == nil ? 0 : 0.25))).rounded()
+    }
+
     var body: some View {
-        LyricStackLines(lines: lines, current: current, playback: playback, look: look, inset: inset, alone: alone, fit: fit)
-            // Lines fade out at the top and bottom instead of being cut off, short of where the sung line sits.
+        let bleed = Self.bleed(look)
+        LyricStackLines(lines: lines, current: current, playback: playback, look: look, inset: inset + bleed, alone: alone, fit: fit)
             .mask {
                 GeometryReader { proxy in
-                    let h = max(proxy.size.height, 1)
+                    let h = max(proxy.size.height, 1), w = max(proxy.size.width, 1)
                     let band = alone ? 0 : min(0.12, max(0, (h - look.size * 3) / 2) / h)
+                    let side = min(0.45, bleed / w)
+                    // Lines fade out at the top and bottom instead of being cut off, short of where the sung line sits;
+                    // at the sides, the spill fades out across the bleed.
                     LinearGradient(stops: [.init(color: band > 0 ? .clear : .black, location: 0), .init(color: .black, location: band),
                                            .init(color: .black, location: 1 - band), .init(color: band > 0 ? .clear : .black, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: side),
+                                                     .init(color: .black, location: 1 - side), .init(color: .clear, location: 1)],
+                                             startPoint: .leading, endPoint: .trailing))
                 }
             }
+            .padding(.horizontal, -bleed)
     }
 }
 

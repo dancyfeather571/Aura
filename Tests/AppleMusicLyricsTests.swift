@@ -2,6 +2,16 @@ import SQLite3
 import XCTest
 @testable import Auralis
 
+private final class StandInMusic: MusicProvider {
+    let kind = ProviderKind.appleMusic
+    var onUpdate: ((PlaybackSnapshot?) -> Void)?
+    var onStatus: ((ProviderStatus) -> Void)?
+    func start() {}
+    func stop() {}
+    func refresh() {}
+    func send(_ command: PlaybackCommand) {}
+}
+
 /// A made-up Music cache (Music's table layout, invented songs and TTML), never the real one.
 final class AppleMusicLyricsTests: XCTestCase {
     private var root: URL!
@@ -166,5 +176,119 @@ final class AppleMusicLyricsTests: XCTestCase {
         spotify.appBundleID = "com.spotify.client"
         let (_, notAsked) = await LyricsService.lookup(spotify, music: nil, online: false, appleCache: true, cache: cache)
         XCTAssertNil(notAsked, "Spotify never reads Music's cache")
+    }
+
+    // MARK: Apple's lyrics first, even when they arrive late
+
+    static let untimedTTML = """
+    <tt xmlns="http://www.w3.org/ns/ttml" itunes:timing="None" xmlns:itunes="http://music.apple.com/lyric-ttml-internal"><body><div>
+    <p>First line</p><p>Second &amp; last</p></div></body></tt>
+    """
+
+    func testLyricsAppleHasWithoutTimingStillComeFromApple() async {
+        makeCache([(1, response(ttml: Self.untimedTTML), false)])
+        guard case .found(.plain(let text, "Apple Music")) = await AppleMusicLyricsCache(root: root).lyrics(for: track) else { return XCTFail("untimed Apple lyrics") }
+        XCTAssertEqual(text, "First line\nSecond & last")
+    }
+
+    /// A lyrics service on the made-up cache, with lyrics shown (Edge Lyrics on), online lookup off, quick rechecks.
+    @MainActor
+    private func service(_ music: StandInMusic, rechecks: [Double] = [0.2, 0.4, 0.8]) -> (MusicSessionManager, LyricsService) {
+        let defaults = UserDefaults(suiteName: "AppleMusicLyricsTests-\(UUID())")!
+        let store = SettingsStore(defaults: defaults, key: "settings")
+        store.settings.edgeLyrics.enabled = true
+        store.settings.lyricsOnline = false
+        store.settings.lyricsAppleMusicCache = true
+        let session = MusicSessionManager(providers: [music])
+        return (session, LyricsService(store: store, session: session, appleMusic: AppleMusicLyricsCache(root: root), rechecks: rechecks))
+    }
+
+    /// The song's own lookup has finished without lyrics (not the "Nothing is playing" from before it arrived).
+    @MainActor
+    private static func lookedUp(_ session: MusicSessionManager) -> Bool {
+        if case .unavailable(let reason) = session.lyrics.state { return reason != "Nothing is playing." }
+        return false
+    }
+
+    private func until(_ seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
+        for _ in 0..<Int(seconds * 20) where !condition() { try? await Task.sleep(for: .milliseconds(50)) }
+        return condition()
+    }
+
+    @MainActor
+    func testAppleLyricsCachedAfterTheSongStartsReplaceTheFallback() async {
+        makeCache([])
+        let musicApp = StandInMusic()
+        let (session, service) = service(musicApp)
+        musicApp.onUpdate?(music())
+        let none = await until { Self.lookedUp(session) }
+        XCTAssertTrue(none, "nothing yet: the fallback (here, none) shows")
+        let waiting = await until { session.lyrics.check?.hasPrefix("Not in Music's cache yet") == true }
+        XCTAssertTrue(waiting, "and Music's cache is being looked in again")
+        makeCache([(1, response(), true)]) // Music saves the lyrics a moment later.
+        let found = await until { session.lyrics.state.source == "Apple Music" }
+        XCTAssertTrue(found, "switched to Apple's lyrics without a restart")
+        XCTAssertTrue(session.lyrics.state.hasWordTiming)
+        XCTAssertTrue(session.lyrics.check?.hasPrefix("Found when looked again") == true, session.lyrics.check ?? "-")
+        _ = service
+    }
+
+    @MainActor
+    func testANoLyricsResultIsNeverReusedAndNeverLandsOnAnotherSong() async {
+        makeCache([])
+        let musicApp = StandInMusic()
+        let (session, service) = service(musicApp, rechecks: [0.2])
+        musicApp.onUpdate?(music("Song"))
+        _ = await until { Self.lookedUp(session) }
+        musicApp.onUpdate?(music("Other"))
+        makeCache([(1, response(name: "Song"), false)]) // Song's lyrics arrive while Other plays.
+        try? await Task.sleep(for: .milliseconds(600))
+        guard case .unavailable = session.lyrics.state else { return XCTFail("Other never shows Song's lyrics") }
+        musicApp.onUpdate?(music("Song"))
+        let found = await until { session.lyrics.state.source == "Apple Music" }
+        XCTAssertTrue(found, "back on Song: the earlier 'none' wasn't kept, Apple's lyrics are found")
+        _ = service
+    }
+
+    @MainActor
+    func testAlbumAndDurationArrivingLateStillFindAppleLyrics() async {
+        makeCache([(1, response(), false)])
+        let musicApp = StandInMusic()
+        let (session, service) = service(musicApp)
+        // Music sometimes reports a track before its album and duration; the cache can't be searched without them.
+        musicApp.onUpdate?(PlaybackSnapshot(provider: .appleMusic, appBundleID: ScriptableApp.appleMusic.bundleID, appName: "Music", title: "Song",
+                                            artist: "Artist", album: nil, isPlaying: true, duration: nil, elapsed: 0))
+        _ = await until { Self.lookedUp(session) }
+        musicApp.onUpdate?(music())
+        let found = await until { session.lyrics.state.source == "Apple Music" }
+        XCTAssertTrue(found, "looked again once the album and duration came")
+        _ = service
+    }
+
+    @MainActor
+    func testAnotherEditionsLyricsAreNeverUsed() async {
+        makeCache([(1, response(album: "Album (Deluxe)", ms: 260_000), false)])
+        let musicApp = StandInMusic()
+        let (session, service) = service(musicApp, rechecks: [0.1, 0.2])
+        musicApp.onUpdate?(music())
+        try? await Task.sleep(for: .milliseconds(800))
+        guard case .unavailable = session.lyrics.state else { return XCTFail("a deluxe edition's longer take isn't this recording") }
+        XCTAssertEqual(session.lyrics.check, "Not in Music's cache after looking again 2 times")
+        _ = service
+    }
+
+    @MainActor
+    func testRetryLooksAgainFromScratch() async {
+        makeCache([])
+        let musicApp = StandInMusic()
+        let (session, service) = service(musicApp, rechecks: [0.1])
+        musicApp.onUpdate?(music())
+        let gaveUp = await until { session.lyrics.check?.hasPrefix("Not in Music's cache after") == true }
+        XCTAssertTrue(gaveUp)
+        makeCache([(1, response(), false)])
+        NotificationCenter.default.post(name: .retryLyrics, object: nil)
+        let found = await until { session.lyrics.state.source == "Apple Music" }
+        XCTAssertTrue(found)
+        _ = service
     }
 }

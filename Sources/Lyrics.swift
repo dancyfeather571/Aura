@@ -153,6 +153,8 @@ final class LyricsModel {
     var state = LyricsState.off
     /// For Apple Music playback with the cache source on: whether Music's own lyrics were used, and if not, why.
     var appleMusic: String?
+    /// The latest look at Music's cache for this song (a recheck while waiting for its lyrics, or what it found).
+    var check: String?
     /// Settings' lyric offset in milliseconds, kept here so every display (Lyrics Window, Edge Lyrics, Mini Player,
     /// notch) shifts by the same amount.
     var offset = 0.0
@@ -362,13 +364,18 @@ final class LyricsService {
     private var identity: LyricsIdentity?
     private var task: Task<Void, Never>?
     private var cache: [(identity: LyricsIdentity, state: LyricsState)] = []
+    /// Music's lyrics cache, and when to look in it again (tests use a made-up cache and a quick schedule).
+    private let appleMusic: AppleMusicLyricsCache
+    private let rechecks: [Double]
     /// Re-reads the player every few seconds while timed lyrics are shown, so a seek the player didn't announce
     /// (and the system session didn't catch) is picked up quickly.
     private var follow: Timer?
 
-    init(store: SettingsStore, session: MusicSessionManager) {
+    init(store: SettingsStore, session: MusicSessionManager, appleMusic: AppleMusicLyricsCache = .shared, rechecks: [Double] = LyricsService.rechecks) {
         self.store = store
         self.session = session
+        self.appleMusic = appleMusic
+        self.rechecks = rechecks
         session.lyrics.offset = store.settings.lyricsOffset
         store.observe { [weak self] old, new in
             if old.lyricsOffset != new.lyricsOffset { session.lyrics.offset = new.lyricsOffset }
@@ -380,6 +387,7 @@ final class LyricsService {
         }
         trackSession()
         refresh()
+        NotificationCenter.default.addObserver(forName: .retryLyrics, object: nil, queue: .main) { [weak self] _ in self?.retry() }
         follow = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self, self.store.settings.lyricsWanted, case .synced = self.session.lyrics.state,
                   self.session.current?.isPlaying == true else { return }
@@ -406,57 +414,106 @@ final class LyricsService {
         }
     }
 
-    private func refresh() {
+    /// When to look in Music's cache again after a song starts without Apple's lyrics: Music saves them as the song
+    /// starts, often a moment after Auralis first looks, sometimes later. Bounded; finding them ends the rechecks.
+    static let rechecks: [Double] = [1.5, 3, 6, 12, 24]
+
+    /// Looks again from scratch for the song playing (Settings › Diagnostics › Retry Lyrics).
+    func retry() {
+        if let identity { cache.removeAll { $0.identity.sameRecording(identity) } }
+        refresh(force: true)
+    }
+
+    private static func isApple(_ state: LyricsState) -> Bool { state.source == AppleMusicLyricsCache.source }
+
+    private func refresh(force: Bool = false) {
         let model = session.lyrics
         guard store.settings.lyricsWanted else {
             task?.cancel()
+            task = nil
             identity = nil
             model.state = .off
             return
         }
         guard let snapshot = session.current, snapshot.title != nil else {
             task?.cancel()
+            task = nil
             identity = nil
             model.state = .unavailable("Nothing is playing.")
             return
         }
         let identity = LyricsIdentity(snapshot)
-        // A metadata refresh that only fills in the album or duration is the same recording: keep its lyrics.
-        if let current = self.identity, current.sameRecording(identity) { self.identity = current.filled(from: identity); return }
+        let appleCache = store.settings.lyricsAppleMusicCache
+        // A metadata refresh that only fills in the album or duration is the same recording: keep its lyrics. But the
+        // album and duration are what Music's cache is searched by, so if they've just arrived, look there now.
+        if !force, let current = self.identity, current.sameRecording(identity) {
+            self.identity = current.filled(from: identity)
+            if task == nil, appleCache, !Self.isApple(model.state), let track = Self.appleTrack(snapshot) {
+                task = Task { @MainActor [weak self] in await self?.recheck(track, identity) }
+            }
+            return
+        }
         self.identity = identity
         task?.cancel()
-        let appleCache = store.settings.lyricsAppleMusicCache
-        if let cached = cache.last(where: { $0.identity.sameRecording(identity) }) { model.state = cached.state; return }
+        task = nil
+        model.check = nil
+        if let cached = cache.last(where: { $0.identity.sameRecording(identity) }) {
+            model.state = cached.state
+            // Lyrics from elsewhere last time: Music may have Apple's own by now.
+            if appleCache, !Self.isApple(cached.state), let track = Self.appleTrack(snapshot) {
+                task = Task { @MainActor [weak self] in await self?.recheck(track, identity, immediately: true) }
+            }
+            return
+        }
         model.state = .loading
         model.appleMusic = nil
         let online = store.settings.lyricsOnline
         let music = session.provider(.appleMusic) as? ScriptableAppProvider
         task = Task { @MainActor [weak self] in
-            let (state, apple) = await Self.lookup(snapshot, music: music, online: online, appleCache: appleCache)
+            let (state, apple) = await Self.lookup(snapshot, music: music, online: online, appleCache: appleCache, cache: self?.appleMusic ?? .shared)
             guard let self, !Task.isCancelled, self.isCurrent(identity) else { return }
             self.publish(state, apple: apple, identity: identity)
-            // Music may save a song's lyrics a moment after it starts; look again a couple of times, quietly,
-            // and switch over if they turn up. The fallback stays on screen meanwhile.
-            guard apple == .notCached, let track = Self.appleTrack(snapshot) else { return }
-            for delay in [4.0, 12.0] {
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, self.isCurrent(identity) else { return }
-                if case .found(let found) = await AppleMusicLyricsCache.shared.lyrics(for: track),
-                   found.hasWordTiming || !self.session.lyrics.state.isSynced {
-                    self.publish(found, apple: .found(found), identity: identity)
-                    return
-                }
-            }
+            // Not (yet) in Music's cache: whatever else was found shows meanwhile, and Apple's lyrics replace it if they
+            // turn up for this same recording.
+            if case .found = apple { self.task = nil; return }
+            guard appleCache, let track = Self.appleTrack(snapshot) else { self.task = nil; return }
+            await self.recheck(track, identity)
         }
+    }
+
+    /// Looks in Music's cache again on the `rechecks` schedule, and switches to Apple's lyrics once they're there.
+    /// Stops on a song change (the task is cancelled, and every step checks it's still the same recording).
+    @MainActor
+    private func recheck(_ track: AppleMusicLyricsCache.Track, _ identity: LyricsIdentity, immediately: Bool = false) async {
+        let schedule = (immediately ? [0] : []) + rechecks
+        for (i, delay) in schedule.enumerated() {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, isCurrent(identity) else { return }
+            let result = await appleMusic.lyrics(for: track)
+            guard !Task.isCancelled, isCurrent(identity) else { return }
+            if case .found(let found) = result {
+                publish(found, apple: result, identity: identity)
+                session.lyrics.check = "Found when looked again (\(i + 1) of \(schedule.count))"
+                task = nil
+                return
+            }
+            session.lyrics.check = "Not in Music's cache yet; looked again \(i + 1) of \(schedule.count) times"
+        }
+        session.lyrics.check = "Not in Music's cache after looking again \(schedule.count) times"
+        task = nil
     }
 
     private func isCurrent(_ identity: LyricsIdentity) -> Bool { self.identity?.sameRecording(identity) == true }
 
     private func publish(_ state: LyricsState, apple: AppleMusicLyricsCache.Result?, identity: LyricsIdentity) {
-        if case .failed = state {} else {
+        // Only lyrics are remembered, never their absence: "none" now can be Apple's lyrics a moment later.
+        switch state {
+        case .synced, .plain, .instrumental:
             if cache.count > 100 { cache.removeAll() }
             cache.removeAll { $0.identity == identity }
             cache.append((identity, state))
+        case .off, .loading, .unavailable, .failed:
+            break
         }
         session.lyrics.state = state
         session.lyrics.appleMusic = apple.map { Self.describe($0, using: state) }
@@ -478,9 +535,9 @@ final class LyricsService {
         return AppleMusicLyricsCache.Track(title: title, artist: artist, album: album, duration: duration)
     }
 
-    /// Best lyrics for `snapshot`. For Apple Music playback: Music's own word-timed lyrics (from its cache), then
-    /// word-timed LRC on this Mac, then Music's line-timed lyrics, then other local lyrics, then LRCLIB. Other
-    /// sources: LRCLIB. The second value says what Music's cache had, when it was asked.
+    /// Best lyrics for `snapshot`. For Apple Music playback: Music's own lyrics from its cache (word-timed, line-timed or
+    /// untimed), then lyrics on this Mac (a `.lrc` beside the file, or embedded), then LRCLIB, synced before plain.
+    /// Other sources: LRCLIB. The second value says what Music's cache had, when it was asked.
     @MainActor
     static func lookup(_ snapshot: PlaybackSnapshot, music: ScriptableAppProvider?, online: Bool, appleCache: Bool = false,
                        cache: AppleMusicLyricsCache = .shared) async -> (LyricsState, AppleMusicLyricsCache.Result?) {
@@ -490,7 +547,7 @@ final class LyricsService {
         if appleCache, let track = appleTrack(snapshot) {
             let result = await cache.lyrics(for: track)
             apple = result
-            if case .found(let state) = result, state.hasWordTiming { return (state, apple) }
+            if case .found(let state) = result { return (state, apple) }
         }
         var local: LyricsState?
         if fromMusic, let music, let title = snapshot.title {
@@ -506,8 +563,6 @@ final class LyricsService {
                 local = lines.count >= 2 ? .synced(lines, source: "Embedded in Music") : .plain(embedded, source: "Embedded in Music")
             }
         }
-        if let local, local.hasWordTiming { return (local, apple) }
-        if case .found(let state) = apple { return (state, apple) }
         if let local { return (local, apple) }
         if online { return (await LRCLIB.lookup(snapshot), apple) }
         switch fromMusic {
@@ -517,6 +572,11 @@ final class LyricsService {
             return (.unavailable("\(snapshot.appName) doesn't share lyrics with other apps. Turn on online lookup (LRCLIB) in Settings › Lyrics & Notifications."), apple)
         }
     }
+}
+
+extension Notification.Name {
+    /// Settings › Diagnostics › Retry Lyrics.
+    static let retryLyrics = Notification.Name("AuralisRetryLyrics")
 }
 
 /// Generated timed lines for demo mode, so the synced view can be tried with nothing playing.

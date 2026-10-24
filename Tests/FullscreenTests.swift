@@ -182,4 +182,64 @@ final class FullscreenTests: XCTestCase {
         try await settle()
         XCTAssertNotEqual(try drawn(), second, "the next lyric line once playback reaches it")
     }
+
+    // MARK: Lyrics in every layout
+
+    @MainActor
+    func testEveryLayoutShowsTheSharedLyricEngineOnItsOwnSwitch() async throws {
+        let suite = "FullscreenTests-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults, key: "settings")
+        let music = StandInMusic()
+        let session = MusicSessionManager(providers: [music])
+        music.onUpdate?(PlaybackSnapshot(provider: .appleMusic, appName: "Music", trackID: "a", title: "Song", artist: "Artist", album: "Album",
+                                         isPlaying: true, duration: 200, elapsed: 30))
+        session.lyrics.state = .synced([LyricLine(time: 0, text: "Sung right now"), LyricLine(time: 100, text: "Later")], source: "Test")
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1000, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: UnifiedPlayerView(session: session, store: store, exit: {}))
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        func stacks(_ view: NSView) -> [LyricStackView] { ((view as? LyricStackView).map { [$0] } ?? []) + view.subviews.flatMap(stacks) }
+        let switches: [(FullscreenMode, WritableKeyPath<UnifiedPlayerSettings, Bool>)] =
+            [(.classic, \.classicShowLyrics), (.artwork, \.coverShowLyrics), (.colors, \.colorsShowLyrics), (.type, \.typeShowLyrics)]
+        for (mode, path) in switches {
+            store.settings.unified.mode = mode
+            for on in [true, false] {
+                store.settings.unified[keyPath: path] = on
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertEqual(stacks(host).count, on ? 1 : 0, "\(mode) lyrics \(on ? "on" : "off")")
+                if on, let stack = stacks(host).first {
+                    XCTAssertEqual(stack.content.lines.map(\.text), ["Sung right now", "Later"], "\(mode): the session's lyrics, through the shared stack")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testGlowAndSwellHaveRoomBeyondTheLyricsFrameWhileTheTextWrapsInside() async throws {
+        var look = LyricLook(Settings(), artwork: nil, reduceMotion: false)
+        look.size = 40
+        look.sustain = true
+        look.swell = 0.6
+        look.reactive = nil
+        let bleed = LyricStack.bleed(look)
+        XCTAssertGreaterThanOrEqual(bleed, look.size * 0.32 * 2, "past the glow's blur")
+        XCTAssertGreaterThan(bleed, LyricStack.bleed({ var l = look; l.swell = 0.08; return l }()), "more swell, more room")
+        let playback = PlaybackSnapshot(provider: .demo, appName: "Demo", title: "T", artist: nil, album: nil, isPlaying: false, duration: 100, elapsed: 1)
+        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: LyricStack(lines: [LyricLine(time: 0, text: "A line")], current: 0, playback: playback, look: look)
+            .frame(width: 400, height: 300).frame(width: 600, height: 400))
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(300))
+        func stacks(_ view: NSView) -> [LyricStackView] { ((view as? LyricStackView).map { [$0] } ?? []) + view.subviews.flatMap(stacks) }
+        let stack = try XCTUnwrap(stacks(host).first)
+        XCTAssertEqual(stack.frame.width, 400 + bleed * 2, accuracy: 1, "drawn wider than its slot by the bleed on each side")
+        XCTAssertEqual(stack.content.inset, 16 + bleed, "so the text still wraps within the slot")
+    }
 }

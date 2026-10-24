@@ -139,12 +139,15 @@ struct UnifiedPlayerSettings: Codable, Equatable {
     var background = UnifiedBackground.artwork
 
     var mode = FullscreenMode.classic
+    // Lyrics in each layout, all drawn by the same engine as everywhere else.
+    var classicShowLyrics = true
+    var coverShowLyrics = false
     /// Automatic is Classic's own rule: portrait beside the lyrics while its animated cover plays.
     var artworkShape = FullscreenArtworkShape.automatic
     // Artwork: the cover's height as a share of the screen's, and the title and artist beneath it.
     var coverSize = 0.72
     var coverCaption = true
-    // Colors: the line being sung, over the colors.
+    // Colors: the lyrics, over the colors.
     var colorsShowLyrics = true
     // Type
     var typeSize = 1.0

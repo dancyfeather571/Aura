@@ -105,6 +105,9 @@ struct UnifiedPlayerView: View {
         let m = UnifiedMetrics(s.unified, lyricsFontSize: s.lyricsFontSize, size: size)
         return Group {
             switch m.arrangement {
+            case _ where !s.unified.classicShowLyrics:
+                // Lyrics off: the player alone, centered.
+                player(s, m, stacked: false).frame(maxWidth: .infinity)
             case .sideBySide:
                 HStack(spacing: m.pad) {
                     player(s, m, stacked: false).frame(maxWidth: .infinity)
