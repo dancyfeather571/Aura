@@ -347,7 +347,7 @@ private struct EdgeLyricLines: View {
         case .loading: return "Looking for lyrics…"
         case .plain: return "These lyrics aren't timed"
         case .instrumental: return "♪ Instrumental"
-        case .unavailable, .failed: return "No lyrics for this song"
+        case .unavailable, .failed: return "No lyrics available"
         case .off, .synced: return ""
         }
     }

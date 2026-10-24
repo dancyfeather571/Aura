@@ -185,7 +185,7 @@ struct MenuBarPlayerView: View {
     @ViewBuilder
     private func info(_ s: Settings, _ current: PlaybackSnapshot?, expanded: Bool, tint: Color?) -> some View {
         let type = Typography(s, side: 0)
-        let title = current.map { $0.title ?? "Unknown title" } ?? "Not Playing"
+        let title = current.map { $0.title ?? "Unknown title" } ?? "Nothing Playing"
         let artist = s.menuPlayerShowArtist ? current.flatMap { $0.artist ?? $0.appName } : nil
         let artistStyle = tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary)
         Group {

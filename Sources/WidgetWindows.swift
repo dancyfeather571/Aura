@@ -113,8 +113,6 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         panel.contentView = host
         panel.delegate = self
         host.onMouseMoved = { [weak self] in self?.updateClickRegion() }
-        // Moves over other apps, and over this window's margin while it ignores the mouse, go to other apps.
-        pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.updateClickRegion() }
         store.observe { [weak self] _, _ in self?.apply() }
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -259,6 +257,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         let opacity = CGFloat(windowSettings.opacity)
         let duration = 0.2 / max(0.25, store.settings.animationSpeed)
         wantsVisible = show
+        watchPointer(show)
         if show {
             if !panel.isVisible {
                 panel.alphaValue = 0
@@ -276,6 +275,17 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
                 guard let self, !self.wantsVisible else { return }
                 self.panel.orderOut(nil)
             })
+        }
+    }
+
+    /// Moves over other apps, and over this window's margin while it ignores the mouse, go to other apps: a global
+    /// monitor sees them. Only while the widget shows; a hidden or disabled one needs no pointer at all.
+    private func watchPointer(_ on: Bool) {
+        if on, pointerMonitor == nil {
+            pointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.updateClickRegion() }
+        } else if !on, let monitor = pointerMonitor {
+            NSEvent.removeMonitor(monitor)
+            pointerMonitor = nil
         }
     }
 

@@ -61,7 +61,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
-        case .desktop: return "Desktop & Dock"
+        case .desktop: return "Dock"
         case .miniPlayer: return "Mini Player"
         case .wallposter: return "Wallposter"
         case .notch: return "Dynamic Notch"
@@ -428,8 +428,18 @@ private struct GeneralPane: View {
                     }
                 }
             }
+            Section {
+                Button("Restore All Default Settings…", role: .destructive) { confirmReset = true }
+                    .confirmationDialog("Restore all default settings?", isPresented: $confirmReset) {
+                        Button("Restore Defaults", role: .destructive) { store.reset() }
+                    } message: {
+                        Text("Every Auralis setting returns to its default. This can't be undone.")
+                    }
+            }
         }
     }
+
+    @State private var confirmReset = false
 
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
@@ -515,7 +525,7 @@ private struct DesktopPane: View {
     private var companion: some View {
         let s = store.settings
         Section {
-            Toggle("Show Dock companion", isOn: $store.settings.dock.enabled)
+            Toggle("Show Dock Companion", isOn: $store.settings.dock.enabled)
         } footer: {
             Note("A compact player window that follows the Dock, even onto another display.")
         }
@@ -1310,8 +1320,8 @@ private struct LyricsPane: View {
     }
 }
 
-/// How every lyric display (Lyrics Window, Edge Lyrics, and the highlight's look) animates. One set of settings, shown in
-/// both lyric panes, so the displays always match.
+/// How every lyric display (Lyrics Window, Edge Lyrics, Mini Player, notch, fullscreen) animates. One set of settings,
+/// in Lyrics & Notifications (Edge Lyrics links there), so the displays always match.
 private struct LyricAnimationSection: View {
     @Bindable var store: SettingsStore
     let session: MusicSessionManager
@@ -1593,7 +1603,13 @@ private struct EdgeLyricsPane: View {
                 } footer: {
                     Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. ⌃⌘F also opens it while Auralis is the active app, with Settings open for example. Its layout and look are in Fullscreen.")
                 }
-                LyricAnimationSection(store: store, session: session)
+                Section {
+                    Button("Lyric Style…") { UserDefaults.standard.set(SettingsPane.lyrics.rawValue, forKey: SettingsPane.storageKey) }
+                } header: {
+                    Text("Lyric style")
+                } footer: {
+                    Note("Animation, highlight color, glow, Swell, timing offset and reactive effects are shared by every lyric display, Edge Lyrics included. They're in Lyrics & Notifications.")
+                }
             }
         }
     }
@@ -1791,24 +1807,17 @@ private struct AppearancePane: View {
             } footer: {
                 Note("Shared by the Mini Player and Dock companion. The visualizer is a decorative animation that follows play, pause and stop; it doesn't listen to the audio.")
             }
-            Section("Playback buttons") {
+            Section {
                 Picker("Mini Player", selection: $store.settings.artworkControlStyle) { ControlStyle.options }
-                Picker("Dock companion", selection: $store.settings.dockControlStyle) { ControlStyle.options }
-                Picker("Menu bar", selection: $store.settings.menuControlsStyle) { ControlStyle.options }
+                Picker("Dock Companion", selection: $store.settings.dockControlStyle) { ControlStyle.options }
+            } header: {
+                Text("Playback buttons")
+            } footer: {
+                Note("The Mini Player style also applies to the desktop item, the notch and fullscreen. The menu bar's style is in Menu Bar, beside its other controls.")
             }
             SecondaryButtonsSection(store: store, session: session)
-            Section {
-                Button("Restore All Default Settings…", role: .destructive) { confirmReset = true }
-                    .confirmationDialog("Restore all default settings?", isPresented: $confirmReset) {
-                        Button("Restore Defaults", role: .destructive) { store.reset() }
-                    } message: {
-                        Text("Every Auralis setting returns to its default. This can't be undone.")
-                    }
-            }
         }
     }
-
-    @State private var confirmReset = false
 }
 
 /// Settings for long titles and artists, with a live preview on sample metadata that doesn't fit.
@@ -1865,7 +1874,7 @@ private struct ScrollingTextSection: View {
             Section {
                 Toggle("Dock Companion", isOn: $store.settings.marquee.dock)
                 Toggle("Mini Player", isOn: $store.settings.marquee.miniPlayer)
-                Toggle("Desktop Widget", isOn: $store.settings.marquee.desktopItem)
+                Toggle("Desktop Item", isOn: $store.settings.marquee.desktopItem)
                 Toggle("Menu Bar Player", isOn: $store.settings.marquee.menuBar)
                 Toggle("Dynamic Notch", isOn: $store.settings.marquee.notch)
                 Toggle("Song Notifications", isOn: $store.settings.marquee.notifications)
@@ -1947,7 +1956,7 @@ private struct SecondaryButtonsSection: View {
                 LabeledContent("Show in") {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle("Mini Player", isOn: $store.settings.secondaryInMiniPlayer)
-                        Toggle("Dock companion", isOn: $store.settings.secondaryInDock)
+                        Toggle("Dock Companion", isOn: $store.settings.secondaryInDock)
                         Toggle("Dynamic Notch", isOn: $store.settings.secondaryInNotch)
                     }
                     .toggleStyle(.checkbox)

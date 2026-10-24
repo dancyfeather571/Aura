@@ -230,7 +230,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
 
     private func addPlaybackItems(to menu: NSMenu) {
         let current = session.current
-        let title = current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "Nothing playing"
+        let title = current.map { [$0.title, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "Nothing Playing"
         let header = NSMenuItem(title: title.isEmpty ? "Unknown track" : title, action: nil, keyEquivalent: "")
         header.attributedTitle = NSAttributedString(string: header.title, attributes: [.font: NSFont.menuFont(ofSize: 0).bold])
         menu.addItem(header)

@@ -488,7 +488,7 @@ struct ProgressLine: View {
 
     var body: some View {
         if let duration = snapshot.duration {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(.periodic(from: .now, by: snapshot.isPlaying ? 1 : 3600)) { context in
                 let fraction = (snapshot.position(at: context.date) ?? 0) / duration
                 GeometryReader { proxy in
                     Capsule().fill(.white.opacity(0.25))
