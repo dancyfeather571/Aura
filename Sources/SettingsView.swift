@@ -44,6 +44,7 @@ struct SettingsView: View {
         case .menuBar: MenuBarPane(store: store, session: session)
         case .lyrics: LyricsPane(store: store, session: session)
         case .edgeLyrics: EdgeLyricsPane(store: store, session: session)
+        case .fullscreen: FullscreenPane(store: store, session: session)
         case .appearance: AppearancePane(store: store, session: session)
         case .diagnostics: DiagnosticsPane(session: session, store: store)
         }
@@ -51,7 +52,7 @@ struct SettingsView: View {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, desktop, miniPlayer, wallposter, notch, menuBar, lyrics, edgeLyrics, appearance, diagnostics
+    case general, desktop, miniPlayer, wallposter, notch, menuBar, lyrics, edgeLyrics, fullscreen, appearance, diagnostics
 
     static let storageKey = "settingsPane"
     var id: Self { self }
@@ -67,6 +68,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .menuBar: return "Menu Bar"
         case .lyrics: return "Lyrics & Notifications"
         case .edgeLyrics: return "Edge Lyrics"
+        case .fullscreen: return "Fullscreen"
         case .appearance: return "Appearance"
         case .diagnostics: return "Diagnostics"
         }
@@ -82,6 +84,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .menuBar: return "menubar.rectangle"
         case .lyrics: return "quote.bubble.fill"
         case .edgeLyrics: return "sidebar.right"
+        case .fullscreen: return "arrow.up.left.and.arrow.down.right"
         case .appearance: return "paintpalette.fill"
         case .diagnostics: return "stethoscope"
         }
@@ -97,6 +100,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .menuBar: return .teal
         case .lyrics: return .orange
         case .edgeLyrics: return .cyan
+        case .fullscreen: return .mint
         case .appearance: return .purple
         case .diagnostics: return .green
         }
@@ -1554,32 +1558,146 @@ private struct EdgeLyricsPane: View {
                 }
                 Section {
                     Button("Open Unified Player") { NotificationCenter.default.post(name: .openUnifiedPlayer, object: nil) }
-                    Picker("Layout", selection: $store.settings.unified.layout) {
-                        Text("Automatic").tag(UnifiedLayout.automatic)
-                        Text("Side by side").tag(UnifiedLayout.sideBySide)
-                        Text("Stacked").tag(UnifiedLayout.stacked)
-                        Text("Lyrics first").tag(UnifiedLayout.lyricsOnly)
+                    Button("Fullscreen Settings…") { UserDefaults.standard.set(SettingsPane.fullscreen.rawValue, forKey: SettingsPane.storageKey) }
+                } header: {
+                    Text("Unified Player")
+                } footer: {
+                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Its layout and look are in Fullscreen.")
+                }
+                LyricAnimationSection(store: store, session: session)
+            }
+        }
+    }
+}
+
+// MARK: - Fullscreen
+
+private struct FullscreenPane: View {
+    @Bindable var store: SettingsStore
+    let session: MusicSessionManager
+    /// Previews draw a typical screen, scaled down, with the real views.
+    private static let screen = CGSize(width: 1440, height: 900)
+
+    var body: some View {
+        let u = store.settings.unified
+        PaneForm {
+            PaneHeader(pane: .fullscreen, summary: "Unified Player: the song playing, fullscreen, in the layout you choose. Open it from the Auralis menu, the corner button on Edge Lyrics, or ⌃⌘F.")
+            Section {
+                ScaledPreview(size: Self.screen, fit: CGSize(width: 560, height: 350)) {
+                    UnifiedPlayerView(session: session, store: store, mode: u.mode, preview: true, exit: {})
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.vertical, 6)
+                Button("Open Unified Player") { NotificationCenter.default.post(name: .openUnifiedPlayer, object: nil) }
+            }
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                    ForEach(FullscreenMode.allCases, id: \.self) { mode in
+                        Button { store.settings.unified.mode = mode } label: {
+                            VStack(spacing: 6) {
+                                ScaledPreview(size: Self.screen, fit: CGSize(width: 150, height: 94)) {
+                                    UnifiedPlayerView(session: session, store: store, mode: mode, preview: true, exit: {})
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                Text(mode.title).font(.callout.weight(u.mode == mode ? .semibold : .regular))
+                            }
+                            .padding(6)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(u.mode == mode ? Color.accentColor.opacity(0.15) : .clear))
+                            .background(RoundedRectangle(cornerRadius: 10).strokeBorder(u.mode == mode ? Color.accentColor : .secondary.opacity(0.25)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(mode.title) layout")
+                        .accessibilityAddTraits(u.mode == mode ? .isSelected : [])
                     }
-                    if store.settings.unified.layout != .lyricsOnly {
-                        SliderRow(title: "Artwork size", value: $store.settings.unified.artworkSize, range: UnifiedPlayerSettings.artworkRange,
-                                  step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
-                    }
-                    if store.settings.unified.layout != .stacked && store.settings.unified.layout != .lyricsOnly {
-                        SliderRow(title: "Lyrics width", value: $store.settings.unified.lyricsWidth, range: UnifiedPlayerSettings.lyricsWidthRange,
-                                  step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
-                    }
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("Layout")
+            } footer: {
+                Note(u.mode.summary)
+            }
+            options(u.mode)
+            Section {
+                Picker("Shape", selection: $store.settings.unified.artworkShape) {
+                    Text("Automatic").tag(FullscreenArtworkShape.automatic)
+                    Text("Always square (1:1)").tag(FullscreenArtworkShape.square)
+                    Text("Prefer portrait (3:4)").tag(FullscreenArtworkShape.portrait)
+                }
+                Toggle("Animated album artwork", isOn: $store.settings.animatedArtworkUnified)
+            } header: {
+                Text("Artwork")
+            } footer: {
+                Note("Portrait uses the 3:4 animated cover Apple Music has for some albums: playing with Animated album artwork on, or as a still from it with it off. Every other cover stays square; a square image is never stretched. Automatic goes portrait only beside Classic's lyrics, while the animated cover plays.")
+            }
+            if u.mode != .colors {
+                Section("Background") {
                     Picker("Background", selection: $store.settings.unified.background) {
                         Text("Blurred artwork").tag(UnifiedBackground.artwork)
                         Text("Artwork color").tag(UnifiedBackground.gradient)
                         Text("Dark").tag(UnifiedBackground.dark)
                     }
-                    Toggle("Animated album artwork", isOn: $store.settings.animatedArtworkUnified)
-                } header: {
-                    Text("Unified Player")
-                } footer: {
-                    Note("Edge Lyrics, the Mini Player and the Lyrics Window as one fullscreen player, on the Edge Lyrics display. Open it here, with the button in the banner's corner, from its menu or the Auralis menu, or by dragging the banner to fill the screen. Escape, the green button or ⌃⌘F leave it, and every window comes back as it was. Automatic puts artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings below, larger. Animated album artwork plays Apple Music's own animated cover (portrait beside the lyrics, when there is one) for albums Music has it for, and the regular cover otherwise; the Mini Player and the desktop item have their own switches.")
                 }
-                LyricAnimationSection(store: store, session: session)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func options(_ mode: FullscreenMode) -> some View {
+        let u = store.settings.unified
+        switch mode {
+        case .classic:
+            Section {
+                Picker("Arrangement", selection: $store.settings.unified.layout) {
+                    Text("Automatic").tag(UnifiedLayout.automatic)
+                    Text("Side by side").tag(UnifiedLayout.sideBySide)
+                    Text("Stacked").tag(UnifiedLayout.stacked)
+                    Text("Lyrics first").tag(UnifiedLayout.lyricsOnly)
+                }
+                if u.layout != .lyricsOnly {
+                    SliderRow(title: "Artwork size", value: $store.settings.unified.artworkSize, range: UnifiedPlayerSettings.artworkRange,
+                              step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
+                }
+                if u.layout != .stacked && u.layout != .lyricsOnly {
+                    SliderRow(title: "Lyrics width", value: $store.settings.unified.lyricsWidth, range: UnifiedPlayerSettings.lyricsWidthRange,
+                              step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
+                }
+            } header: {
+                Text("Classic")
+            } footer: {
+                Note("Automatic puts the artwork beside the lyrics on wide screens and above them on narrow ones. Lyrics use the Lyrics settings, larger.")
+            }
+        case .artwork:
+            Section("Artwork") {
+                SliderRow(title: "Size", value: $store.settings.unified.coverSize, range: UnifiedPlayerSettings.coverSizeRange,
+                          step: 0.01, format: { "\(Int(($0 * 100).rounded()))%" })
+                Toggle("Title and artist", isOn: $store.settings.unified.coverCaption)
+            }
+        case .colors:
+            Section {
+                Toggle("Current lyric line", isOn: $store.settings.unified.colorsShowLyrics)
+            } header: {
+                Text("Colors")
+            } footer: {
+                Note("The colors come from the album artwork and drift slowly, crossfading when the song changes. With Reduce Motion on (System Settings › Accessibility › Display) they stay still.")
+            }
+        case .type:
+            Section {
+                SliderRow(title: "Text size", value: $store.settings.unified.typeSize, range: UnifiedPlayerSettings.typeSizeRange,
+                          step: 0.05, format: { "\(Int(($0 * 100).rounded()))%" })
+                Picker("Alignment", selection: $store.settings.unified.typeAlignment) {
+                    Text("Left").tag(FullscreenAlignment.leading)
+                    Text("Center").tag(FullscreenAlignment.center)
+                    Text("Right").tag(FullscreenAlignment.trailing)
+                }
+                .pickerStyle(.segmented)
+                SliderRow(title: "Spacing", value: $store.settings.unified.typeSpacing, range: UnifiedPlayerSettings.typeSpacingRange,
+                          step: 0.05, format: { "\(Int(($0 * 100).rounded()))%" })
+                Toggle("Current lyric line", isOn: $store.settings.unified.typeShowLyrics)
+            } header: {
+                Text("Type")
+            } footer: {
+                Note("Typeface and weight follow Appearance.")
             }
         }
     }

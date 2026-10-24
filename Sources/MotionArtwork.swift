@@ -314,6 +314,24 @@ actor MotionVideoCache {
         }
     }
 
+    /// The middle of an animated cover's loop, from the same cached video the players use: a still for surfaces that
+    /// don't animate (Wallposter) or a portrait cover when animation is off. The first frame is usually the regular cover.
+    static func still(_ master: URL, pixels: Int) async -> NSImage? {
+        guard let file = await shared.file(for: master, pixels: pixels) else { return nil }
+        return await still(file: file)
+    }
+
+    static func still(file: URL) async -> NSImage? {
+        let asset = AVURLAsset(url: file)
+        guard let duration = try? await asset.load(.duration), duration.seconds > 0 else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero // The frame asked for, not the nearest keyframe (often the first).
+        generator.requestedTimeToleranceAfter = .zero
+        guard let (image, _) = try? await generator.image(at: CMTimeMultiplyByRatio(duration, multiplier: 1, divisor: 2)) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
     static func key(_ master: URL) -> String {
         SHA256.hash(data: Data(master.absoluteString.utf8)).prefix(10).map { String(format: "%02x", $0) }.joined()
     }

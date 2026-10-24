@@ -122,6 +122,12 @@ enum EdgeRevealZone: String, Codable, CaseIterable { case handle, medium, large 
 /// Unified Player: artwork and controls beside the lyrics, above them, or the lyrics alone with a small header.
 enum UnifiedLayout: String, Codable, CaseIterable { case automatic, sideBySide, stacked, lyricsOnly }
 enum UnifiedBackground: String, Codable, CaseIterable { case artwork, gradient, dark }
+/// The fullscreen player's look. Classic is Unified Player as it has always been.
+enum FullscreenMode: String, Codable, CaseIterable { case classic, artwork, colors, type }
+/// The cover's shape in fullscreen. A square image is never stretched: portrait needs a portrait (3:4) source, which only
+/// Apple Music's animated covers have; without one the cover stays square.
+enum FullscreenArtworkShape: String, Codable, CaseIterable { case automatic, square, portrait }
+enum FullscreenAlignment: String, Codable, CaseIterable { case leading, center, trailing }
 
 /// The fullscreen player Edge Lyrics expands into. It shows the same session and lyrics as every other surface.
 struct UnifiedPlayerSettings: Codable, Equatable {
@@ -132,8 +138,26 @@ struct UnifiedPlayerSettings: Codable, Equatable {
     var lyricsWidth = 0.5
     var background = UnifiedBackground.artwork
 
+    var mode = FullscreenMode.classic
+    /// Automatic is Classic's own rule: portrait beside the lyrics while its animated cover plays.
+    var artworkShape = FullscreenArtworkShape.automatic
+    // Artwork: the cover's height as a share of the screen's, and the title and artist beneath it.
+    var coverSize = 0.72
+    var coverCaption = true
+    // Colors: the line being sung, over the colors.
+    var colorsShowLyrics = true
+    // Type
+    var typeSize = 1.0
+    var typeAlignment = FullscreenAlignment.leading
+    /// Space between the lines, as a multiple of the default.
+    var typeSpacing = 1.0
+    var typeShowLyrics = true
+
     static let artworkRange = 0.25...0.7
     static let lyricsWidthRange = 0.35...0.7
+    static let coverSizeRange = 0.4...0.9
+    static let typeSizeRange = 0.6...1.6
+    static let typeSpacingRange = 0.6...2.0
 }
 
 /// The Edge Lyrics banner: the current lyric line against the left or right edge of a screen, swiped away and back.
@@ -401,6 +425,7 @@ struct Settings: Codable, Equatable {
     /// Animated covers are only looked up while a surface uses them.
     var motionArtworkWanted: Bool {
         animatedArtworkMini || animatedArtworkUnified || animatedArtworkDesktop || (wallposterSharing && wallposterMotionStill)
+            || unified.artworkShape == .portrait // A portrait still comes from the animated cover, played or not.
     }
 
     /// Lyrics are only looked up while something shows them.

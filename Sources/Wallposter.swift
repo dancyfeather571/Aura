@@ -1,4 +1,3 @@
-import AVFoundation
 import AppKit
 import WidgetKit
 
@@ -79,30 +78,12 @@ final class WallposterPublisher {
         stillTask?.cancel()
         making = master
         stillTask = Task { @MainActor [weak self] in
-            let image = await Self.still(master)
+            let image = await MotionVideoCache.still(master, pixels: WallposterShare.artworkPixels)
             guard !Task.isCancelled, let self else { return }
             self.making = nil
             self.still = (master, image) // Without one, the regular cover is published.
             self.publish()
         }
-    }
-
-    /// The middle of the animated cover's loop, from the same cached video the players use. The first frame is
-    /// usually the regular cover itself.
-    static func still(_ master: URL) async -> NSImage? {
-        guard let file = await MotionVideoCache.shared.file(for: master, pixels: WallposterShare.artworkPixels) else { return nil }
-        return await still(file: file)
-    }
-
-    static func still(file: URL) async -> NSImage? {
-        let asset = AVURLAsset(url: file)
-        guard let duration = try? await asset.load(.duration), duration.seconds > 0 else { return nil }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero // The frame asked for, not the nearest keyframe (often the first).
-        generator.requestedTimeToleranceAfter = .zero
-        guard let (image, _) = try? await generator.image(at: CMTimeMultiplyByRatio(duration, multiplier: 1, divisor: 2)) else { return nil }
-        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
     private static func jpeg(_ image: NSImage, key: String) -> Data? {

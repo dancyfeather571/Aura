@@ -50,48 +50,75 @@ struct UnifiedMetrics: Equatable {
 struct UnifiedPlayerView: View {
     let session: MusicSessionManager
     let store: SettingsStore
+    /// Settings' previews show a given layout; otherwise it's the chosen one.
+    var mode: FullscreenMode? = nil
+    /// Settings' previews: no exit button, no video players, controls always shown.
+    var preview = false
     let exit: () -> Void
-    @Environment(\.displayScale) private var displayScale
-    /// The track whose portrait motion cover has a frame on screen: the artwork reshapes for it only then.
-    @State private var portraitTrack: String?
 
     var body: some View {
         let s = store.settings
+        let mode = mode ?? s.unified.mode
         GeometryReader { proxy in
-            let m = UnifiedMetrics(s.unified, lyricsFontSize: s.lyricsFontSize, size: proxy.size)
             ZStack(alignment: .topTrailing) {
-                Group {
-                    switch m.arrangement {
-                    case .sideBySide:
-                        HStack(spacing: m.pad) {
-                            player(s, m, stacked: false).frame(maxWidth: .infinity)
-                            lyrics(s, m).frame(width: m.lyricsWidth)
-                        }
-                    case .stacked:
-                        VStack(spacing: m.pad * 0.6) {
-                            player(s, m, stacked: true)
-                            lyrics(s, m).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                }
-                .padding(m.pad)
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                Button(action: exit) {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 13, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .opacity(0.7)
-                .padding(20)
-                .help("Exit Unified Player (Esc)")
-                .accessibilityLabel("Exit Unified Player")
+                layout(mode, s, size: proxy.size)
+                    .id(mode)
+                    .transition(.opacity)
+                if !preview { exitButton }
             }
-            .background { UnifiedBackgroundView(style: s.unified.background, session: session) }
+            .background {
+                // Colors draws its own field.
+                if mode != .colors { UnifiedBackgroundView(style: s.unified.background, session: session) }
+            }
         }
         .environment(\.colorScheme, .dark)
         .marqueeScope(store, .lyrics)
         .animation(s.animation(0.35), value: session.current?.artworkKey)
+        .animation(s.animation(0.45), value: mode)
+    }
+
+    @ViewBuilder
+    private func layout(_ mode: FullscreenMode, _ s: Settings, size: CGSize) -> some View {
+        switch mode {
+        case .classic: classic(s, size: size)
+        case .artwork: ArtworkFullscreen(session: session, store: store, size: size, preview: preview)
+        case .colors: ColorsFullscreen(session: session, store: store, size: size, preview: preview)
+        case .type: TypeFullscreen(session: session, store: store, size: size, preview: preview)
+        }
+    }
+
+    private var exitButton: some View {
+        Button(action: exit) {
+            Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 13, weight: .semibold))
+                .frame(width: 32, height: 32)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(0.7)
+        .padding(20)
+        .help("Exit Unified Player (Esc)")
+        .accessibilityLabel("Exit Unified Player")
+    }
+
+    /// Unified Player as it has always been: the Mini Player's parts beside (or above) the Lyrics Window's lyrics.
+    private func classic(_ s: Settings, size: CGSize) -> some View {
+        let m = UnifiedMetrics(s.unified, lyricsFontSize: s.lyricsFontSize, size: size)
+        return Group {
+            switch m.arrangement {
+            case .sideBySide:
+                HStack(spacing: m.pad) {
+                    player(s, m, stacked: false).frame(maxWidth: .infinity)
+                    lyrics(s, m).frame(width: m.lyricsWidth)
+                }
+            case .stacked:
+                VStack(spacing: m.pad * 0.6) {
+                    player(s, m, stacked: true)
+                    lyrics(s, m).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .padding(m.pad)
+        .frame(width: size.width, height: size.height)
     }
 
     /// Artwork, title and artist, progress and controls: the Mini Player's parts. Stacked, they sit in a row above
@@ -114,7 +141,9 @@ struct UnifiedPlayerView: View {
         }
         if stacked {
             HStack(spacing: m.pad * 0.6) {
-                artwork(m.artwork, portrait: false)
+                // A stacked row only goes portrait when asked to.
+                FullscreenCover(session: session, store: store, side: m.artwork, roomForPortrait: s.unified.artworkShape == .portrait,
+                                preview: preview)
                 VStack(alignment: .leading, spacing: 12) {
                     caption
                     transport.frame(maxWidth: 520)
@@ -123,43 +152,12 @@ struct UnifiedPlayerView: View {
             }
         } else {
             VStack(spacing: m.pad * 0.5) {
-                artwork(m.artwork, portrait: true)
+                FullscreenCover(session: session, store: store, side: m.artwork, preview: preview)
                 caption.frame(width: max(m.artwork, 280))
                 transport.frame(width: max(m.artwork, 280))
             }
             .frame(maxHeight: .infinity)
         }
-    }
-
-    /// With `portrait` (side by side, where there's height to spare) a 3:4 motion cover is preferred: the square slot
-    /// narrows to it once its first frame is up, and widens back for the next song. Otherwise the square one plays.
-    private func artwork(_ side: CGFloat, portrait: Bool) -> some View {
-        let s = store.settings
-        let trackID = session.current?.trackID
-        let tall = portrait && s.animatedArtworkUnified && session.motion.artwork(for: session.current)?.tall != nil
-        let narrow = tall && trackID != nil && portraitTrack == trackID
-        let width = (side * 0.75).rounded()
-        return ZStack {
-            if let image = session.artwork(side: side, scale: displayScale) {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                    .id(session.current?.artworkKey)
-                    .transition(.opacity)
-            } else {
-                Rectangle().fill(.white.opacity(0.08))
-                Image(systemName: "music.note").font(.system(size: side * 0.36, weight: .light)).foregroundStyle(.secondary)
-            }
-            if tall {
-                MotionCover(session: session, shape: .tall, pixels: width * displayScale) { ready in portraitTrack = ready ? trackID : nil }
-                    .frame(width: width, height: side)
-            } else if s.animatedArtworkUnified {
-                MotionCover(session: session, shape: .square, pixels: side * displayScale)
-            }
-        }
-        .frame(width: narrow ? width : side, height: side)
-        .animation(s.animation(0.35), value: narrow)
-        .clipShape(RoundedRectangle(cornerRadius: side * 0.05, style: .continuous))
-        .shadow(color: .black.opacity(0.45), radius: side * 0.06, y: side * 0.02)
-        .allowsHitTesting(false)
     }
 
     /// The Lyrics Window's lyrics (every state, and the same synced lines and highlight), in larger text.
@@ -171,7 +169,7 @@ struct UnifiedPlayerView: View {
 }
 
 /// Behind everything: the artwork blurred out to fill the screen, a gradient of its color, or plain dark.
-private struct UnifiedBackgroundView: View {
+struct UnifiedBackgroundView: View {
     let style: UnifiedBackground
     let session: MusicSessionManager
 

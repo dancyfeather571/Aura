@@ -279,13 +279,13 @@ final class MotionArtworkTests: XCTestCase {
         // Two seconds: dark for the first, bright for the second. The middle frame is the first bright one.
         let file = root.appendingPathComponent("loop.mp4")
         try await Self.makeVideo(file)
-        let still = await WallposterPublisher.still(file: file)
+        let still = await MotionVideoCache.still(file: file)
         let cg = try XCTUnwrap(still?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         XCTAssertEqual(cg.width, 64)
         let rep = NSBitmapImageRep(cgImage: cg)
         let brightness = try XCTUnwrap(rep.colorAt(x: 32, y: 32)?.usingColorSpace(.deviceRGB)?.brightnessComponent)
         XCTAssertGreaterThan(brightness, 0.7, "the middle of the loop, not its first frame")
-        let missing = await WallposterPublisher.still(file: root.appendingPathComponent("none.mp4"))
+        let missing = await MotionVideoCache.still(file: root.appendingPathComponent("none.mp4"))
         XCTAssertNil(missing, "no file: no still, so the regular cover is used")
     }
 
