@@ -627,12 +627,13 @@ struct CurrentLyricLine: View {
     private struct LineText: View, Equatable {
         let text: String
         let font: Font
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         static func == (a: Self, b: Self) -> Bool { a.text == b.text }
 
         var body: some View {
             Text(text.isEmpty ? "♪" : text).font(font).lineLimit(1)
                 .id(text)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 .animation(.easeOut(duration: 0.25), value: text)
         }
     }
@@ -697,6 +698,7 @@ struct LyricsWindowView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .hairline(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if ui.hovering && !s.lyricsWindow.locked {
                 ResizeGrip(actions: actions).frame(width: 16, height: 16).padding(4).transition(.opacity)

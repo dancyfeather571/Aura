@@ -34,15 +34,16 @@ final class SpinClock {
         timeline = Timeline(anchor: now, turns: turns - turns.rounded(.down), period: period, running: running)
     }
 
-    /// Runs while something is playing, at the Appearance animation speed.
-    func follow(_ session: MusicSessionManager, _ store: SettingsStore) {
+    /// Runs while something is playing, at the Appearance animation speed. With Reduce Motion every disc holds still
+    /// at the angle it had, like a pause, and turns again from there when it's switched off.
+    func follow(_ session: MusicSessionManager, _ store: SettingsStore, display: AccessibilityDisplay = .shared) {
         let update = { [weak self, weak session, weak store] in
             guard let self, let store else { return }
-            self.set(running: session?.current?.isPlaying == true, speed: store.settings.animationSpeed)
+            self.set(running: session?.current?.isPlaying == true && !display.reduceMotion, speed: store.settings.animationSpeed)
         }
         store.observe { _, _ in update() }
         func track() {
-            withObservationTracking { _ = session.current?.isPlaying } onChange: {
+            withObservationTracking { _ = session.current?.isPlaying; _ = display.reduceMotion } onChange: {
                 DispatchQueue.main.async { update(); track() }
             }
         }

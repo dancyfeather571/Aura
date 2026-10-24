@@ -457,6 +457,8 @@ struct MotionCover: View {
     /// Whether a frame is on screen, for layouts that reshape around a portrait cover.
     var onReady: (Bool) -> Void = { _ in }
     @State private var file: (master: URL, url: URL)?
+    /// Reduce Motion: the cover's first frame, held still, instead of the loop.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let current = session.current
@@ -464,7 +466,7 @@ struct MotionCover: View {
         let master = shape == .tall ? motion?.tall : motion?.square
         ZStack {
             if let master, let file, file.master == master, let current {
-                MotionPlayerView(file: file.url, playing: current.isPlaying, onReady: onReady)
+                MotionPlayerView(file: file.url, playing: current.isPlaying && !reduceMotion, onReady: onReady)
                     .id(current.trackID)
                     .transition(.identity) // Gone at once on a song change, never fading over the next cover.
             }

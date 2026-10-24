@@ -346,7 +346,8 @@ final class DockTileController: @unchecked Sendable {
             // Pre-scaled once per track, so each animation frame resamples a small image.
             art = session.artwork(side: CGFloat(Self.pixels), scale: 1)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
-        if s.dockTileSpin && s.dockTileStyle.isDisc && current.isPlaying {
+        // The shared clock stops for a pause and for Reduce Motion: then one frame at its angle is enough.
+        if s.dockTileSpin && s.dockTileStyle.isDisc && current.isPlaying && SpinClock.shared.timeline.running {
             startTimer()
         } else {
             stopTimer()

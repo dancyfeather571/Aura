@@ -154,10 +154,14 @@ struct NotchView: View {
     let store: SettingsStore
     let session: MusicSessionManager
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let s = store.settings
         let g = model.geometry
+        // Reduce Motion: no spring or zoom; the shape eases to its new size and its content fades.
+        let animation = reduceMotion ? Animation.easeOut(duration: Motion.quick) : s.notchAnimation
+        let grow: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .top))
         let phase = model.phase
         let size = NotchLayout.size(phase, g, s, hasTrack: session.current != nil)
         let shape = NotchShape(shoulder: NotchLayout.shoulder(phase), radius: NotchLayout.radius(phase, g, s))
@@ -172,19 +176,22 @@ struct NotchView: View {
             switch phase {
             case .rest: EmptyView()
             case .compact: compact(s, g).transition(.opacity)
-            case .peek: peek(s, g).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
-            case .expanded: expanded(s, g, size).transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+            case .peek: peek(s, g).transition(grow)
+            case .expanded: expanded(s, g, size).transition(grow)
             }
         }
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
         .contentShape(shape)
         .onTapGesture { model.onTap() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Now Playing")
+        .accessibilityAction { model.onTap() }
         .shadow(color: .black.opacity(phase == .expanded ? 0.45 : 0), radius: 14, y: 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, .dark)
-        .animation(s.notchAnimation, value: phase)
-        .animation(s.notchAnimation, value: size)
+        .animation(animation, value: phase)
+        .animation(animation, value: size)
         .marqueeScope(store, .notch)
     }
 

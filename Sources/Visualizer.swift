@@ -97,7 +97,8 @@ struct VisualizerView: NSViewRepresentable {
     func makeNSView(context: Context) -> VisualizerLayerView { VisualizerLayerView() }
 
     func updateNSView(_ view: VisualizerLayerView, context: Context) {
-        view.update(style: style, colors: colors.map { NSColor($0).cgColor }, activity: activity, speed: speed, source: source)
+        view.update(style: style, colors: colors.map { NSColor($0).cgColor }, activity: activity, speed: speed, source: source,
+                    still: context.environment.accessibilityReduceMotion)
     }
 }
 
@@ -113,6 +114,8 @@ final class VisualizerLayerView: NSView {
     private var source = VisualizerSource.decorative
     private var activity: PlaybackActivity?
     private var speed = 1.0
+    /// Reduce Motion: the levels hold still at their playing height instead of moving.
+    private var still = false
     private var builtFor: String?
 
     override init(frame: NSRect) {
@@ -140,7 +143,8 @@ final class VisualizerLayerView: NSView {
         rebuildIfNeeded()
     }
 
-    func update(style: VisualizerStyle, colors: [CGColor], activity: PlaybackActivity, speed: Double, source: VisualizerSource) {
+    func update(style: VisualizerStyle, colors: [CGColor], activity: PlaybackActivity, speed: Double, source: VisualizerSource,
+                still: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.colors = colors
@@ -148,12 +152,16 @@ final class VisualizerLayerView: NSView {
         self.style = style
         self.source = source
         rebuildIfNeeded()
-        if speed != self.speed, self.activity == .playing {
+        if speed != self.speed, self.activity == .playing, !self.still {
             freeze()
             self.speed = speed
             run()
         }
         self.speed = speed
+        if still != self.still {
+            self.still = still
+            if self.activity == .playing { still ? freeze() : run() }
+        }
         apply(activity, animated: self.activity != nil)
     }
 
@@ -177,7 +185,7 @@ final class VisualizerLayerView: NSView {
     private func apply(_ activity: PlaybackActivity, animated: Bool) {
         guard activity != self.activity else { return }
         self.activity = activity
-        activity == .playing ? run() : freeze()
+        activity == .playing && !still ? run() : freeze()
         CATransaction.begin()
         CATransaction.setDisableActions(!animated)
         CATransaction.setAnimationDuration(0.3)

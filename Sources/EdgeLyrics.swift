@@ -204,6 +204,7 @@ struct EdgeLyricsView: View {
     let store: SettingsStore
     let model: EdgeLyricsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let e = store.settings.edgeLyrics
@@ -250,10 +251,10 @@ struct EdgeLyricsView: View {
             Group {
                 if e.blur { BackdropView(style: .glass, cornerRadius: e.cornerRadius) } else { Color(nsColor: .windowBackgroundColor) }
             }
-            .opacity(e.backgroundOpacity)
+            .opacity(reduceTransparency ? 1 : e.backgroundOpacity)
         }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .hairline(shape)
         .overlay(alignment: e.edge == .right ? .topLeading : .topTrailing) {
             // Opens Unified Player; the controller takes the click (`EdgeLayout.expandButton`).
             if model.hovering && size.width >= 160 && size.height >= 56 {

@@ -117,9 +117,12 @@ struct SongBannerView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+        .hairline(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: dismiss)
         .help("Click to dismiss")
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Dismiss", dismiss)
         .padding(BannerLayout.margin)
         .animation(s.animation(0.3), value: current?.artworkKey)
     }
@@ -148,7 +151,8 @@ final class SongBannerController {
                 panel.appearance = WidgetWindowController.appearance(for: s.theme)
                 panel.contentView = NSHostingView(rootView: SongBannerView(session: session, store: store) { [weak self] in self?.hide() })
                 let frame = BannerLayout.frame(s.notifyPosition, visible: screen.visibleFrame)
-                panel.setFrame(frame.offsetBy(dx: 0, dy: BannerLayout.entry(s.notifyPosition)), display: false)
+                let rise = AccessibilityDisplay.shared.reduceMotion ? 0 : BannerLayout.entry(s.notifyPosition)
+                panel.setFrame(frame.offsetBy(dx: 0, dy: rise), display: false)
                 panel.alphaValue = 0
                 panel.orderFrontRegardless()
                 NSAnimationContext.runAnimationGroup { context in
@@ -174,7 +178,8 @@ final class SongBannerController {
             context.duration = 0.25 / max(0.25, s.animationSpeed)
             for panel in closing {
                 panel.animator().alphaValue = 0
-                panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: BannerLayout.entry(s.notifyPosition)), display: true)
+                let rise = AccessibilityDisplay.shared.reduceMotion ? 0 : BannerLayout.entry(s.notifyPosition)
+                panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: rise), display: true)
             }
         }, completionHandler: {
             closing.forEach { $0.orderOut(nil) }
@@ -227,11 +232,20 @@ final class SongNotificationController {
 
     private func present() {
         let s = store.settings
+        announce()
         // Notch style uses the notch where it's showing; otherwise (notch off, or hidden for a full-screen app) a banner.
         if s.notifyStyle == .notch, notch?.peek(duration: s.notifyDuration) == true { return }
         let ids = NotchController.targets(s.notifyDisplays, chosen: s.notifyDisplayID, displays: NSScreen.screens.map(ScreenGeometry.id(of:)))
         let fullScreen = FullScreenSpaces.displays()
         let screens = NSScreen.screens.filter { ids.contains(ScreenGeometry.id(of: $0)) && !fullScreen.contains(ScreenGeometry.id(of: $0)) }
         if !screens.isEmpty { banner.show(on: screens) }
+    }
+
+    /// VoiceOver says what the notification shows, since a banner or the notch can't be read as it appears.
+    private func announce() {
+        guard let current = session.current else { return }
+        let song = [current.title, current.artist].compactMap { $0 }.joined(separator: ", ")
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: "Now playing: \(song)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 }

@@ -637,6 +637,7 @@ private struct DesktopPane: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 }
@@ -841,6 +842,7 @@ private struct MiniPlayerPane: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 }
@@ -1976,6 +1978,7 @@ private struct SecondaryButtonsSection: View {
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.3)
             .help(help)
+            .accessibilityLabel(help)
     }
 }
 

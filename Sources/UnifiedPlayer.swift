@@ -219,11 +219,20 @@ struct UnifiedBackgroundView: View {
 
 // MARK: - Window
 
-/// Escape leaves fullscreen (and so Unified Player). Nothing in the window takes text, so the key arrives here.
+/// Escape leaves fullscreen (and so Unified Player); Space plays or pauses, ← and → skip. Nothing in the window takes
+/// text, so the keys arrive here unless a focused button (Keyboard navigation) takes Space itself.
 private final class UnifiedWindow: NSWindow {
     var onEscape: () -> Void = {}
+    var onCommand: (PlaybackCommand) -> Void = { _ in }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onEscape() } else { super.keyDown(with: event) }
+        let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+        switch (event.keyCode, plain) {
+        case (53, _): onEscape()
+        case (49, true): onCommand(.togglePlayPause)
+        case (123, true): onCommand(.previous)
+        case (124, true): onCommand(.next)
+        default: super.keyDown(with: event)
+        }
     }
     override func cancelOperation(_ sender: Any?) { onEscape() }
 }
@@ -271,6 +280,7 @@ final class UnifiedPlayerController: NSObject, NSWindowDelegate {
         host.sizingOptions = [] // The window's size is macOS's to set, fullscreen.
         window.contentView = host
         window.onEscape = { [weak self] in self?.close() }
+        window.onCommand = { [weak self] in self?.session.send($0) }
         window.delegate = self
         window.setFrame(screen.frame, display: false)
         self.window = window

@@ -240,7 +240,7 @@ class WidgetWindowController: NSObject, NSWindowDelegate {
         }, completionHandler: { [weak self] in
             guard let self else { return }
             self.applyingFrame = true
-            self.panel.setFrame(frame.offsetBy(dx: 0, dy: -8), display: false)
+            self.panel.setFrame(frame.offsetBy(dx: 0, dy: AccessibilityDisplay.shared.reduceMotion ? 0 : -8), display: false)
             self.applyingFrame = false
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = duration * 1.5

@@ -132,7 +132,11 @@ struct InteractionLayer: NSViewRepresentable {
 struct ResizeGrip: NSViewRepresentable {
     let actions: WidgetActions
 
-    func makeNSView(context: Context) -> GripView { GripView() }
+    func makeNSView(context: Context) -> GripView {
+        let view = GripView()
+        view.setAccessibilityElement(false)
+        return view
+    }
     func updateNSView(_ view: GripView, context: Context) { view.actions = actions }
 
     final class GripView: NSView {
@@ -185,9 +189,28 @@ struct BackdropView: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
+    /// Reduce Transparency: an opaque window-colored surface in the view's light or dark scheme.
+    final class SolidView: NSView {
+        var cornerRadius: CGFloat = 0
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            layer?.cornerRadius = cornerRadius
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+        }
+    }
+
     func updateNSView(_ container: NSView, context: Context) {
         let effect: NSView
-        if style == .glass, #available(macOS 26.0, *) {
+        if context.environment.accessibilityReduceTransparency {
+            let solid = (container.subviews.first as? SolidView) ?? SolidView()
+            solid.wantsLayer = true
+            solid.cornerRadius = cornerRadius
+            solid.appearance = NSAppearance(named: context.environment.colorScheme == .dark ? .darkAqua : .aqua)
+            solid.needsDisplay = true
+            effect = solid
+        } else if style == .glass, #available(macOS 26.0, *) {
             let glass = (container.subviews.first as? NSGlassEffectView) ?? NSGlassEffectView()
             glass.cornerRadius = cornerRadius
             effect = glass
@@ -253,13 +276,14 @@ struct TransportControls: View {
     }
 
     private func button(_ symbol: String, _ command: PlaybackCommand, enabled: Bool, diameter: CGFloat, prominent: Bool = false) -> some View {
-        ControlButton(symbol: style.symbol(symbol), diameter: diameter, accent: prominent ? accent : nil, plain: plain, style: style,
-                      glyphBoost: compact ? 1.6 : 1) {
+        let label = command == .togglePlayPause ? (session.current?.isPlaying == true ? "Pause" : "Play") : command == .next ? "Next" : "Previous"
+        return ControlButton(symbol: style.symbol(symbol), diameter: diameter, accent: prominent ? accent : nil, plain: plain, style: style,
+                             glyphBoost: compact ? 1.6 : 1, label: label) {
             session.send(command)
         }
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.35)
-            .help(command == .togglePlayPause ? (session.current?.isPlaying == true ? "Pause" : "Play") : command == .next ? "Next" : "Previous")
+            .help(label)
     }
 }
 
@@ -270,8 +294,11 @@ private struct ControlButton: View {
     var plain = false
     var style = ControlStyle.standard
     var glyphBoost: CGFloat = 1
+    /// What VoiceOver says; the glyph alone would be read as its symbol name.
+    let label: String
     let action: () -> Void
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -286,11 +313,12 @@ private struct ControlButton: View {
                     if plain { Circle().fill(.primary.opacity(hovered ? 0.12 : 0)) }
                 }
                 .contentShape(Circle()) // Full-size click target even without a visible background.
-                .scaleEffect(hovered ? 1.08 : 1)
+                .scaleEffect(hovered && !reduceMotion ? 1.08 : 1)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
         .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(.easeOut(duration: Motion.instant), value: hovered)
     }
 
     private var foreground: AnyShapeStyle {
@@ -351,6 +379,21 @@ extension SecondaryAction {
         }
     }
 
+    /// Shuffle, Loop and Favorite switch something on and off; VoiceOver reads them as switches.
+    var isToggle: Bool { self == .shuffle || self == .loop || self == .favorite }
+
+    /// The state VoiceOver reads after the name ("Loop, one").
+    func accessibilityValue(_ snapshot: PlaybackSnapshot?) -> String {
+        guard let snapshot, isSupported(snapshot) else { return snapshot == nil ? "" : "Not available" }
+        switch self {
+        case .shuffle: return snapshot.shuffle == true ? "On" : "Off"
+        case .loop: return snapshot.repeatMode == .one ? "One" : snapshot.repeatMode == .all ? "All" : "Off"
+        case .favorite: return snapshot.favorite == true ? "On" : "Off"
+        case .volume: return "\(snapshot.volume ?? 0)%"
+        case .link: return ""
+        }
+    }
+
     func help(_ snapshot: PlaybackSnapshot?) -> String {
         guard let snapshot else { return title }
         guard isSupported(snapshot) else { return "\(title): not available in \(snapshot.appName)" }
@@ -379,13 +422,15 @@ private struct SecondaryButton: View {
         let supported = action.isSupported(current)
         let on = action.isActive(current) || copied
         ControlButton(symbol: action.symbol(current, style: style, copied: copied), diameter: diameter,
-                      accent: nil, plain: plain, style: style, glyphBoost: 0.85, action: perform)
+                      accent: nil, plain: plain, style: style, glyphBoost: 0.85, label: action.title, action: perform)
             // On states get an accent-tinted disc and keep the glyph's normal color: a tinted glyph alone would
             // vanish with the Graphite (gray) accent.
             .background(Circle().fill((accent ?? .accentColor).opacity(on ? 0.45 : 0)))
             .disabled(!supported)
             .opacity(supported ? 1 : 0.35)
             .help(action.help(current))
+            .accessibilityValue(action.accessibilityValue(current))
+            .accessibilityAddTraits(action.isToggle ? .isToggle : [])
             .popover(isPresented: $showVolume, arrowEdge: .bottom) { VolumePopover(session: session) }
     }
 
