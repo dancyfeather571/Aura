@@ -236,10 +236,9 @@ struct EdgeLyricsView: View {
         let shape = RoundedRectangle(cornerRadius: min(e.cornerRadius, size.height / 2), style: .continuous)
         let side = e.showArtwork && session.artwork != nil ? EdgeLayout.artworkSide(size) : 0
         return HStack(spacing: 12) {
-            if side > 0, let artwork = session.artwork {
-                Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: side * 0.18, style: .continuous))
+            if side > 0 {
+                // Scaled for the display and crossfading on a song change, like every other surface.
+                ArtworkView(session: session, side: side, radius: side * 0.18)
             }
             // Lines wrap at exactly the room left beside the artwork.
             EdgeLyricLines(session: session, settings: store.settings, reduceMotion: reduceMotion)
@@ -270,7 +269,8 @@ struct EdgeLyricsView: View {
         }
         .overlay { if let grip = model.hoverGrip { GripHint(grip: grip, right: e.edge == .right, size: size) } }
         .animation(.easeOut(duration: 0.15), value: model.hovering)
-        .animation(.easeOut(duration: 0.12), value: model.hoverGrip)
+        .animation(.easeOut(duration: Motion.instant), value: model.hoverGrip)
+        .animation(store.settings.animation(Motion.standard), value: session.current?.artworkKey)
     }
 }
 

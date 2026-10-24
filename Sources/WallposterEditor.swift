@@ -10,6 +10,8 @@ import WidgetKit
 extension Notification.Name {
     /// Settings asks the coordinator to open the editor; `object` is the widget's `WallposterLink` URL.
     static let openWallposterEditor = Notification.Name("AuralisOpenWallposterEditor")
+    /// A design was saved; Settings' previews show it.
+    static let wallposterDesignsChanged = Notification.Name("AuralisWallposterDesignsChanged")
 }
 
 /// One editing session. The preview follows `draft`; the stored design changes only on `done()`.
@@ -66,6 +68,7 @@ final class WallposterEditorController: NSObject, NSWindowDelegate {
                                          family: family) { draft in
             try WallposterDesigns.save(draft, id: designID)
             WidgetCenter.shared.reloadTimelines(ofKind: WallposterShare.kind)
+            NotificationCenter.default.post(name: .wallposterDesignsChanged, object: nil)
         }
         countOtherWidgets(edit)
         let screen = click.flatMap { p in NSScreen.screens.first { $0.frame.contains(p) } } ?? NSScreen.main
@@ -295,7 +298,7 @@ struct WallposterEditorView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(PosterDesign.name(id: edit.designID, WallposterDesigns.load()[edit.designID])).font(.headline)
+                Text(PosterDesign.name(id: edit.designID, edit.original)).font(.headline)
                 if let error {
                     Text(error).font(.caption).foregroundStyle(.red)
                 } else if edit.otherWidgets > 0 {

@@ -926,7 +926,8 @@ private struct WallposterPane: View {
                         // By position: two sizes share a width and two a height.
                         ForEach(Array([CGSize(width: 120, height: 120), CGSize(width: 254, height: 120), CGSize(width: 254, height: 266)].enumerated()),
                                 id: \.offset) { _, size in
-                            PosterView(track: track ?? .sample, artwork: session.artwork, style: PosterStyle())
+                            // The Default design as saved (what widgets without a design of their own show).
+                            PosterView(track: track ?? .sample, artwork: session.artwork, style: defaultDesign.style)
                                 .frame(width: size.width, height: size.height)
                                 .containerShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -970,9 +971,18 @@ private struct WallposterPane: View {
             }
         }
         .task { await loadPlaced() }
+        // Widgets added or designs edited while the pane is open: Auralis becomes active again, or the editor saved.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .wallposterDesignsChanged)) { _ in reload() }
     }
 
     @State private var placed: [(family: WidgetFamily, design: String?)] = []
+    @State private var defaultDesign = WallposterDesigns.design(PosterDesign.defaultID)
+
+    private func reload() {
+        defaultDesign = WallposterDesigns.design(PosterDesign.defaultID)
+        Task { await loadPlaced() }
+    }
 
     /// The Wallposters on the desktop and in Notification Center, as WidgetKit reports them.
     private func loadPlaced() async {

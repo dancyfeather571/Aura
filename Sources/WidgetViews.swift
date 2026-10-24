@@ -656,7 +656,6 @@ struct DockWidgetView: View {
     let ui: WidgetUIState
     let actions: WidgetActions
     let margin: CGFloat
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let s = store.settings
@@ -668,9 +667,9 @@ struct DockWidgetView: View {
 
         HStack(spacing: pad) {
             if s.dockShowArtwork {
-                // Square like the Mini Player, with its corner rounding scaled down, not the companion's pill shape.
-                let side = height - pad * 2
-                thumbnail(size: side, radius: side * min(s.artwork.cornerRadius, s.artworkSize / 2) / s.artworkSize)
+                // Concentric with the companion's own corners, so it follows the companion's Corner radius rather than
+                // the Mini Player's (which used to reshape it from another pane).
+                ArtworkView(session: session, side: height - pad * 2, radius: Radius.inner(radius, padding: pad))
                     .allowsHitTesting(false)
             }
             VStack(alignment: .leading, spacing: 1) {
@@ -717,22 +716,6 @@ struct DockWidgetView: View {
         .padding(margin - Self.grabBorder)
         .animation(s.animation(), value: ui.hovering)
         .animation(s.animation(0.35), value: session.current?.artworkKey)
-    }
-
-    @ViewBuilder
-    private func thumbnail(size: CGFloat, radius: CGFloat) -> some View {
-        ZStack {
-            if let image = session.artwork(side: size, scale: displayScale) {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                    .id(session.current?.artworkKey)
-                    .transition(.opacity)
-            } else {
-                RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.primary.opacity(0.1))
-                Image(systemName: "music.note").font(.system(size: size * 0.4)).foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
     @ViewBuilder
