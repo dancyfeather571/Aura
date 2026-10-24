@@ -15,6 +15,11 @@ final class GlobalShortcutManager {
         unregister()
         error = nil
         guard let shortcut else { return }
+        // Saved before the recorder refused these: kept as it is, but left to macOS until another is chosen.
+        if let conflict = shortcut.systemConflict {
+            error = "\(shortcut.display) is the \(conflict) shortcut in macOS. Auralis leaves it alone so \(conflict) keeps working in every app; choose another shortcut to show or hide widgets."
+            return
+        }
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in

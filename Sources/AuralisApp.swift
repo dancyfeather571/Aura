@@ -254,7 +254,7 @@ final class AppCoordinator: NSObject, NSMenuDelegate {
             })
         }
         let toggle = ClosureMenuItem(widgetsHidden ? "Show All Widgets" : "Hide All Widgets") { [weak self] in self?.toggleWidgets() }
-        if s.shortcutEnabled { toggle.toolTip = s.shortcut.display }
+        if s.shortcutEnabled, s.shortcut.systemConflict == nil { toggle.toolTip = s.shortcut.display }
         menu.addItem(toggle)
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem("Refresh Music Detection") { [weak self] in self?.session.refreshAll() })

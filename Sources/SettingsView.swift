@@ -422,7 +422,11 @@ private struct GeneralPane: View {
                 if store.settings.shortcutEnabled {
                     LabeledContent("Shortcut") { ShortcutRecorder(shortcut: $store.settings.shortcut) }
                 }
-                if let error = shortcuts.error { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error = shortcuts.error, store.settings.shortcutEnabled {
+                    Label { Text(error).font(.caption).fixedSize(horizontal: false, vertical: true) } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                }
             }
         }
     }
@@ -442,22 +446,35 @@ private struct ShortcutRecorder: View {
     @Binding var shortcut: Shortcut
     @State private var recording = false
     @State private var monitor: Any?
+    /// The last combination refused because macOS uses it.
+    @State private var refused: String?
 
     var body: some View {
-        Button(recording ? "Type shortcut… (Esc to cancel)" : shortcut.display) {
-            recording ? stop() : start()
+        VStack(alignment: .trailing, spacing: 4) {
+            Button(recording ? "Type shortcut… (Esc to cancel)" : shortcut.display) {
+                recording ? stop() : start()
+            }
+            if let refused { Text(refused).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
         .onDisappear(perform: stop)
     }
 
     private func start() {
         recording = true
+        refused = nil
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if event.keyCode == 53 { stop(); return nil } // Esc
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             guard !flags.intersection([.command, .option, .control]).isEmpty else { NSSound.beep(); return nil }
-            shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: GlobalShortcutManager.carbonModifiers(flags),
-                                display: GlobalShortcutManager.display(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, flags: flags))
+            let typed = Shortcut(keyCode: UInt32(event.keyCode), modifiers: GlobalShortcutManager.carbonModifiers(flags),
+                                 display: GlobalShortcutManager.display(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, flags: flags))
+            // Taking it would break it in every app; keep recording so another can be typed.
+            if let conflict = typed.systemConflict {
+                NSSound.beep()
+                refused = "\(typed.display) is \(conflict) in macOS. Try adding ⌃ or ⌥."
+                return nil
+            }
+            shortcut = typed
             stop()
             return nil
         }

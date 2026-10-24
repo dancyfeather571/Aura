@@ -114,6 +114,30 @@ struct Shortcut: Codable, Equatable {
     var display: String
 
     static let `default` = Shortcut(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥M")
+
+    /// What macOS, or every app, already does with this combination. A global shortcut takes its keys from every app,
+    /// so one of these would stop working everywhere (⌘M would no longer minimize windows).
+    var systemConflict: String? { Self.reserved["\(modifiers)-\(keyCode)"] }
+
+    private static let reserved: [String: String] = {
+        let cmd = cmdKey, shift = shiftKey, ctrl = controlKey, opt = optionKey
+        let table: [(Int, [(Int, String)])] = [
+            (cmd, [(kVK_ANSI_Q, "Quit"), (kVK_ANSI_W, "Close Window"), (kVK_ANSI_H, "Hide"), (kVK_ANSI_M, "Minimize"),
+                   (kVK_ANSI_N, "New"), (kVK_ANSI_O, "Open"), (kVK_ANSI_S, "Save"), (kVK_ANSI_P, "Print"),
+                   (kVK_ANSI_A, "Select All"), (kVK_ANSI_C, "Copy"), (kVK_ANSI_V, "Paste"), (kVK_ANSI_X, "Cut"),
+                   (kVK_ANSI_Z, "Undo"), (kVK_ANSI_F, "Find"), (kVK_ANSI_G, "Find Next"), (kVK_ANSI_T, "New Tab"),
+                   (kVK_ANSI_Comma, "Settings"), (kVK_ANSI_Grave, "Cycle Windows"), (kVK_Tab, "App Switcher"),
+                   (kVK_Space, "Spotlight")]),
+            (cmd | shift, [(kVK_ANSI_Z, "Redo"), (kVK_ANSI_3, "Screenshot"), (kVK_ANSI_4, "Screenshot"),
+                           (kVK_ANSI_5, "Screenshot"), (kVK_ANSI_Q, "Log Out")]),
+            (cmd | ctrl, [(kVK_ANSI_F, "Full Screen"), (kVK_ANSI_Q, "Lock Screen"), (kVK_Space, "Emoji & Symbols")]),
+            (cmd | opt, [(kVK_Escape, "Force Quit"), (kVK_ANSI_D, "Show or Hide the Dock"), (kVK_ANSI_H, "Hide Others"),
+                         (kVK_ANSI_M, "Minimize All"), (kVK_ANSI_W, "Close All")]),
+        ]
+        var result: [String: String] = [:]
+        for (modifiers, keys) in table { for (key, name) in keys { result["\(modifiers)-\(key)"] = name } }
+        return result
+    }()
 }
 
 enum ScreenEdge: String, Codable, CaseIterable { case left, right }
